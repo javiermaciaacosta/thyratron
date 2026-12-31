@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { ProviderError } from './modelErrors.ts';
 import type { AppSettings, OmlxModelInfo, ThinkingEffort, TokenUsage } from './types.ts';
 
 export interface OpenAIMessage {
@@ -74,6 +75,50 @@ interface AnthropicModel {
 /** Capabilities reported by the Models API, keyed by raw model ID. */
 const anthropicModelInfo = new Map<string, AnthropicModel>();
 
+/** Context size of each model, as listed by its provider or learned from its errors. */
+const contextWindows = new Map<string, number>();
+const asked = new Map<string, number>();
+
+function reportedContext(m: unknown): number | undefined {
+  const r = m as Record<string, unknown> & { meta?: Record<string, unknown>; top_provider?: Record<string, unknown> };
+  const found = [
+    r.context_length,
+    r.loaded_context_length,
+    r.max_model_len,
+    r.max_context_window,
+    r.context_window,
+    r.max_context_length,
+    r.max_input_tokens,
+    r.meta?.n_ctx,
+  ].find((n) => Number(n) >= 1024);
+  return found ? Number(found) : undefined;
+}
+
+function remember(models: OmlxModelInfo[]): OmlxModelInfo[] {
+  for (const m of models) if (m.context_length && !contextWindows.has(m.id)) contextWindows.set(m.id, m.context_length);
+  return models;
+}
+
+export function learnContextWindow(model: string, tokens: number) {
+  if (tokens >= 1024) contextWindows.set(model, tokens);
+}
+
+/** Undefined when neither the provider nor past errors tell. */
+export async function getContextWindow(settings: AppSettings, model: string): Promise<number | undefined> {
+  const { provider } = detectModelProvider(model);
+  if (!contextWindows.has(model) && Date.now() - (asked.get(model) || 0) > 600_000) {
+    asked.set(model, Date.now());
+    try {
+      if (provider === 'omlx') remember((await listOmlxModels(settings.omlxBaseUrl, settings.omlxApiKey)).models);
+      else if (provider === 'anthropic' && settings.anthropicApiKey) remember(await listAnthropicModels(settings.anthropicApiKey.trim()));
+      else if (provider === 'openai' && settings.openaiApiKey) {
+        remember(await listOpenAiModels(settings.openaiBaseUrl || 'https://api.openai.com/v1', settings.openaiApiKey.trim()));
+      }
+    } catch {}
+  }
+  return contextWindows.get(model);
+}
+
 async function fetchJson<T>(url: string, headers: Record<string, string>): Promise<T> {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(6000) });
   if (!res.ok) {
@@ -115,6 +160,7 @@ async function listGeminiModels(apiKey: string): Promise<OmlxModelInfo[]> {
 async function listOpenAiModels(baseUrl: string, apiKey: string): Promise<OmlxModelInfo[]> {
   const base = normalizeBaseUrl(baseUrl);
   const json = await fetchJson<{ data?: Array<{ id: string }> }>(`${base}/models`, { Authorization: `Bearer ${apiKey}` });
+  const sizes = new Map((json.data || []).map((m) => [m.id, reportedContext(m)]));
   let ids = (json.data || []).map((m) => m.id);
   // OpenAI also lists non-chat models. Other compatible providers are shown in full.
   if (new URL(base).hostname === 'api.openai.com') {
@@ -124,7 +170,7 @@ async function listOpenAiModels(baseUrl: string, apiKey: string): Promise<OmlxMo
     );
   }
   // The prefix is stripped once before calling the provider, so IDs like "openai/gpt-x" survive on OpenRouter.
-  return ids.map((id) => ({ id: `openai/${id}`, label: id, provider: 'openai' as const }));
+  return ids.map((id) => ({ id: `openai/${id}`, label: id, provider: 'openai' as const, context_length: sizes.get(id) }));
 }
 
 /** Thinking/sampling parameters differ by Claude generation; sending the wrong ones is a 400. */
@@ -191,6 +237,7 @@ export async function listOmlxModels(baseUrl: string, apiKey?: string): Promise<
     const json = (await res.json()) as { data?: OmlxModelInfo[] };
     const models = (Array.isArray(json.data) ? json.data : []).map((m) => ({
       ...m,
+      context_length: reportedContext(m),
       label: m.label || m.id,
       provider: 'omlx' as const,
     }));
@@ -240,7 +287,7 @@ export async function listAllModels(settings: AppSettings): Promise<{
   const status = (l: Listing) => ({ configured: l.configured, count: l.models.length, error: l.error });
   return {
     online: omlxRes.online || anthropic.configured || gemini.configured || openai.configured,
-    models: [...omlxRes.models, ...anthropic.models, ...gemini.models, ...openai.models],
+    models: remember([...omlxRes.models, ...anthropic.models, ...gemini.models, ...openai.models]),
     error: omlxRes.error,
     providers: {
       omlx: { online: omlxRes.online, count: omlxRes.models.length, error: omlxRes.error },
@@ -315,8 +362,7 @@ export async function streamOmlxCompletion(params: {
   });
 
   if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => res.statusText);
-    throw new Error(`${params.providerLabel || 'oMLX'} error (${res.status}): ${errText}`);
+    throw await ProviderError.fromResponse(params.providerLabel || 'oMLX', res);
   }
 
   let content = '';
@@ -324,6 +370,8 @@ export async function streamOmlxCompletion(params: {
   let finishReason: string | undefined;
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const toolCallsMap = new Map<number, OpenAIToolCall>();
+
+  let ended = false;
 
   // State machine to separate inline <think>...</think> blocks cleanly in real time
   let insideThinkTag = false;
@@ -404,13 +452,26 @@ export async function streamOmlxCompletion(params: {
       const line = rawLine.trim();
       if (!line || !line.startsWith('data:')) continue;
       const payload = line.slice(5).trim();
-      if (payload === '[DONE]') continue;
+      if (payload === '[DONE]') {
+        ended = true;
+        continue;
+      }
 
       let parsed: Record<string, unknown>;
       try {
         parsed = JSON.parse(payload) as Record<string, unknown>;
       } catch {
         continue;
+      }
+
+      if (parsed.error) {
+        const e = parsed.error as { message?: string; code?: unknown } | string;
+        const code = typeof e === 'object' ? Number(e.code) : NaN;
+        throw new ProviderError(
+          params.providerLabel || 'oMLX',
+          typeof e === 'string' ? e : e.message || JSON.stringify(e),
+          code >= 400 && code < 600 ? code : undefined,
+        );
       }
 
       if (parsed.usage && typeof parsed.usage === 'object') {
@@ -425,6 +486,7 @@ export async function streamOmlxCompletion(params: {
       const choice = choices[0];
       if (typeof choice.finish_reason === 'string') {
         finishReason = choice.finish_reason;
+        ended = true;
       }
 
       const delta = choice.delta as Record<string, unknown> | undefined;
@@ -467,6 +529,8 @@ export async function streamOmlxCompletion(params: {
     }
   }
 
+  if (!ended) throw new ProviderError(params.providerLabel || 'oMLX', 'conexión cortada a mitad de respuesta');
+
   if (pendingTagBuf) {
     if (insideThinkTag) {
       thinking += pendingTagBuf;
@@ -475,6 +539,13 @@ export async function streamOmlxCompletion(params: {
       content += pendingTagBuf;
       params.onContentDelta?.(pendingTagBuf);
     }
+  }
+
+  // Some templates open the thinking block themselves, so only its end arrives.
+  const strayEnd = content.lastIndexOf('</think>');
+  if (strayEnd !== -1) {
+    thinking += content.slice(0, strayEnd);
+    content = content.slice(strayEnd + '</think>'.length).trimStart();
   }
 
   const toolCalls = Array.from(toolCallsMap.entries())
@@ -645,8 +716,7 @@ async function streamAnthropicCompletion(params: {
   });
 
   if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => res.statusText);
-    throw new Error(`Anthropic API error (${res.status}): ${errText}`);
+    throw await ProviderError.fromResponse('Anthropic', res);
   }
 
   let content = '';
@@ -654,6 +724,7 @@ async function streamAnthropicCompletion(params: {
   let finishReason: string | undefined;
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const toolBlocks = new Map<number, OpenAIToolCall>();
+  let ended = false;
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -679,11 +750,14 @@ async function streamAnthropicCompletion(params: {
         continue;
       }
 
-      if (ev.type === 'message_start') {
-        const msg = ev.message as { usage?: { input_tokens?: number } } | undefined;
-        if (msg?.usage?.input_tokens) {
-          usage.promptTokens = msg.usage.input_tokens;
-        }
+      if (ev.type === 'error') {
+        const e = ev.error as { message?: string; type?: string } | undefined;
+        throw new ProviderError('Anthropic', `${e?.type || 'error'}: ${e?.message || ''}`, e?.type === 'overloaded_error' ? 529 : undefined);
+      } else if (ev.type === 'message_stop') {
+        ended = true;
+      } else if (ev.type === 'message_start') {
+        const u = (ev.message as { usage?: Record<string, number> } | undefined)?.usage;
+        usage.promptTokens = (u?.input_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
       } else if (ev.type === 'message_delta') {
         const u = ev.usage as { output_tokens?: number } | undefined;
         if (u?.output_tokens) usage.completionTokens = u.output_tokens;
@@ -717,6 +791,8 @@ async function streamAnthropicCompletion(params: {
       }
     }
   }
+
+  if (!ended) throw new ProviderError('Anthropic', 'conexión cortada a mitad de respuesta');
 
   const toolCalls = Array.from(toolBlocks.entries())
     .sort((a, b) => a[0] - b[0])

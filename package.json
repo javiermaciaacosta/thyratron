@@ -1,6 +1,6 @@
 {
   "name": "thyratron",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "private": true,
   "description": "Thyratron — AI agent for macOS that runs on your own local models or API keys",
   "main": "dist-electron/main.js",

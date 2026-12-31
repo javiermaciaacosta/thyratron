@@ -22,7 +22,7 @@ function mockFetch(routes: Record<string, unknown>) {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (init?.body) {
       bodies.push(JSON.parse(String(init.body)));
-      return new Response('data: [DONE]\n\n');
+      return new Response('data: {"type":"message_stop"}\n\ndata: [DONE]\n\n');
     }
     const key = Object.keys(routes).find((k) => String(url).startsWith(k));
     return key ? Response.json(routes[key]) : new Response('', { status: 401 });

@@ -27,7 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openaiApiKey: '',
   searchApiKey: '',
   openaiBaseUrl: 'https://api.openai.com/v1',
-  autoCompactThreshold: 85_000,
+  autoCompactThreshold: 0, // automatic: depends on each model
   defaultModel: '',
   defaultEffort: 'high',
   orchestratorPlannerModel: '',

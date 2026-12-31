@@ -103,6 +103,8 @@ export interface ConversationTurn {
   toolCalls?: ToolCallRecord[];
   pendingQuestion?: PendingQuestion;
   usage?: TokenUsage;
+  /** Written by the app for the user; never sent to the model. */
+  kind?: 'error' | 'notice';
   createdAt: string;
 }
 
@@ -152,6 +154,8 @@ export interface Conversation {
   focus: string;
   steps: ChecklistStep[];
   turns: ConversationTurn[];
+  /** Summary sent to the model in place of the turns up to `upToTurnId`. The turns stay visible. */
+  compaction?: { upToTurnId: string; summary: string; createdAt: string };
   artifacts: Artifact[];
   links: { title: string; url: string }[];
   modifiedFiles: string[];

@@ -57,6 +57,9 @@ function broadcastEvent(event: ServerEvent) {
 }
 
 installBuiltinSkills();
+// A failure in a background task must not close the app.
+process.on('unhandledRejection', (err) => console.error('[background]', err));
+
 const harness = new AgentHarness(broadcastEvent);
 browserManager.setEmitter(broadcastEvent);
 
@@ -442,7 +445,10 @@ app.post('/api/conversations/:id/fork', (req, res) => {
 app.post('/api/conversations/:id/messages', (req, res) => {
   const conv = store.getConversation(req.params.id);
   if (!conv) return res.status(404).json({ error: 'Conversación no encontrada' });
-  void harness.sendUserMessage(conv.id, req.body || {});
+  harness.sendUserMessage(conv.id, req.body || {}).catch((err) => {
+    console.error('[messages]', err);
+    harness.reportFailure(conv.id, err);
+  });
   res.json({ accepted: true, conversationId: conv.id });
 });
 

@@ -50,10 +50,10 @@ const fake = http.createServer((req, res) => {
     const last = messages.at(-1)!;
     const text = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
     let delta: Record<string, unknown> = { content: 'Listo.' };
-    const ask = messages.map((m) => String(m.content)).filter((c) => /^(BUCLE|LARGO)/.test(c)).at(-1);
+    const ask = messages.map((m) => String(m.content)).filter((c) => /(^|\n)(BUCLE|LARGO)$/.test(c)).at(-1);
     if (ask) {
       // A stubborn model: keeps calling tools for as long as it is given any.
-      const page = ask.startsWith('BUCLE') ? '/page' : `/big?n=${messages.length}`;
+      const page = ask.endsWith('BUCLE') ? '/page' : `/big?n=${messages.length}`;
       delta = body.tools?.length
         ? { tool_calls: [{ index: 0, id: `c${messages.length}`, type: 'function', function: { name: 'web_fetch', arguments: JSON.stringify({ Url: site + page }) } }] }
         : { content: 'Respuesta final.' };

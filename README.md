@@ -41,6 +41,7 @@ El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 
 - Leer y editar archivos, ejecutar comandos y manejar un navegador real.
 - Leer PDF (también escaneados), Word, Excel, PowerPoint e imágenes, y crear documentos nuevos.
+- Mantener conversaciones largas: cuando se llena la memoria del modelo, la app resume sola la parte antigua. Tú sigues viendo todos los mensajes. También puedes pedirlo con `/compact`.
 - Repartir trabajo entre varios agentes, programar tareas recurrentes y conectar servidores MCP.
 - Crear imágenes: carteles y diagramas en local, o fotos e ilustraciones con una API key de OpenAI o Gemini.
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Brain,
@@ -176,6 +176,22 @@ function QuestionCard({ q }: { q: PendingQuestion }) {
         </button>
       )}
     </div>
+  );
+}
+
+/** Everything above stays visible here; the model reads this summary instead. */
+function CompactionMark({ summary }: { summary: string }) {
+  return (
+    <details className="my-4 text-xs text-[var(--muted-foreground)]">
+      <summary className="flex cursor-pointer select-none list-none items-center gap-3">
+        <span className="h-px flex-1 bg-[var(--border)]" />
+        Conversación comprimida · ver resumen
+        <span className="h-px flex-1 bg-[var(--border)]" />
+      </summary>
+      <div className="mt-2 rounded-xl border border-[var(--card-border)] bg-[var(--card)] p-3">
+        <Markdown content={summary} />
+      </div>
+    </details>
   );
 }
 
@@ -500,7 +516,10 @@ export function ChatView() {
       >
         <div className={`mx-auto w-full ${width} pb-6`}>
           {conv.turns.map((t, i) => (
-            <Turn key={t.id} turn={t} index={i} convId={conv.id} />
+            <Fragment key={t.id}>
+              <Turn turn={t} index={i} convId={conv.id} />
+              {conv.compaction?.upToTurnId === t.id && <CompactionMark summary={conv.compaction.summary} />}
+            </Fragment>
           ))}
 
           {conv.steps.length > 0 && (

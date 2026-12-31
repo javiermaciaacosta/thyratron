@@ -24,6 +24,11 @@ export class RepeatGuard {
   private searches = 0;
   public refusals = 0;
 
+  /** Old results were summarised, so reading them again is fair. */
+  public forget() {
+    this.lookups.clear();
+  }
+
   /** Returns the reason to refuse the call, or null to run it. */
   public check(name: string, args: Record<string, unknown>): string | null {
     const key = `${name}:${JSON.stringify(args)}`;
@@ -91,10 +96,4 @@ export function fitContext(messages: OpenAIMessage[], maxTokens: number): boolea
 
 function isToolVision(content: Exclude<OpenAIMessage['content'], string | null>): boolean {
   return content[0]?.type === 'text' && content[0].text.startsWith('[Visión multimodal adjunta');
-}
-
-export function isContextError(err: unknown): boolean {
-  return /too long|context.?length|maximum context|context window|too many tokens|exceeds? .*context/i.test(
-    err instanceof Error ? err.message : String(err),
-  );
 }
