@@ -1,0 +1,261 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@import "@xterm/xterm/css/xterm.css";
+
+:root {
+  color-scheme: dark;
+  --background: #0d0f12;
+  --sidebar: #111318;
+  --card: #161920;
+  --card-hover: #1c2029;
+  --muted: #1b1f27;
+  --foreground: #eceef2;
+  --muted-foreground: #8f96a3;
+  --placeholder: #5e6674;
+  --primary: #7c9cff;
+  --primary-foreground: #090d18;
+  --border: rgba(255, 255, 255, 0.08);
+  --card-border: rgba(255, 255, 255, 0.1);
+  --link: #8ab4f8;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --error: #f87171;
+  --code-foreground: #d7e3ff;
+  --home-glow: rgba(124, 156, 255, 0.14);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.28);
+  --scrollbar-track: transparent;
+
+  --syntax-comment: #6b7280;
+  --syntax-keyword: #c084fc;
+  --syntax-string: #86efac;
+  --syntax-number: #fdba74;
+  --syntax-function: #93c5fd;
+  --syntax-operator: #94a3b8;
+  --syntax-class: #fde047;
+  --syntax-punctuation: #9ca3af;
+}
+
+html.light {
+  color-scheme: light;
+  --background: #ffffff;
+  --sidebar: #f6f7f9;
+  --card: #ffffff;
+  --card-hover: #f2f4f8;
+  --muted: #eef0f4;
+  --foreground: #14171f;
+  --muted-foreground: #5f6675;
+  --placeholder: #8e96a6;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --border: rgba(15, 23, 42, 0.09);
+  --card-border: rgba(15, 23, 42, 0.12);
+  --link: #1d4ed8;
+  --success: #059669;
+  --warning: #d97706;
+  --error: #dc2626;
+  --code-foreground: #1e3a8a;
+  --home-glow: rgba(37, 99, 235, 0.09);
+  --scrollbar-thumb: rgba(71, 85, 105, 0.3);
+  --scrollbar-track: transparent;
+
+  --syntax-comment: #6b7280;
+  --syntax-keyword: #7c3aed;
+  --syntax-string: #15803d;
+  --syntax-number: #c2410c;
+  --syntax-function: #1d4ed8;
+  --syntax-operator: #475569;
+  --syntax-class: #b45309;
+  --syntax-punctuation: #64748b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--primary);
+}
+
+code,
+pre,
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Modern scrollbar styling with WebKit fallback */
+.agy-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .agy-scroll {
+    scrollbar-width: auto;
+  }
+  .agy-scroll::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  .agy-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .agy-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native <dialog> top-layer modal rules (Modern Web Guidance) */
+dialog.agy-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.55);
+  max-width: min(920px, 94vw);
+  max-height: 88vh;
+  width: 100%;
+  overflow: hidden;
+}
+
+dialog.agy-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.agy-dialog::backdrop {
+  background: rgba(5, 7, 12, 0.62);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Subtle shimmering text for active focus indicator */
+@keyframes shimmerText {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerText 2.4s linear infinite;
+}
+
+/* Scoped Prism syntax tokens */
+.agy-prose pre {
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 10px 0;
+}
+
+.agy-prose :not(pre) > code {
+  background: color-mix(in srgb, var(--muted) 85%, transparent);
+  color: var(--code-foreground);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 0.88em;
+}
+
+.agy-prose .token.comment,
+.agy-prose .token.prolog {
+  color: var(--syntax-comment);
+}
+.agy-prose .token.keyword,
+.agy-prose .token.selector,
+.agy-prose .token.important {
+  color: var(--syntax-keyword);
+}
+.agy-prose .token.string,
+.agy-prose .token.attr-value,
+.agy-prose .token.char {
+  color: var(--syntax-string);
+}
+.agy-prose .token.number,
+.agy-prose .token.boolean,
+.agy-prose .token.constant {
+  color: var(--syntax-number);
+}
+.agy-prose .token.function,
+.agy-prose .token.builtin {
+  color: var(--syntax-function);
+}
+.agy-prose .token.class-name,
+.agy-prose .token.tag {
+  color: var(--syntax-class);
+}
+.agy-prose .token.operator {
+  color: var(--syntax-operator);
+}
+.agy-prose .token.punctuation {
+  color: var(--syntax-punctuation);
+}
+
+.agy-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 13px;
+}
+
+.agy-prose th,
+.agy-prose td {
+  border: 1px solid var(--border);
+  padding: 7px 10px;
+  text-align: left;
+}
+
+.agy-prose th {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  font-weight: 600;
+}
+
+.agy-prose blockquote {
+  border-left: 3px solid var(--primary);
+  padding-left: 12px;
+  margin: 10px 0;
+  color: var(--muted-foreground);
+}
+
+.agy-prose a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.agy-prose a:hover {
+  text-decoration: underline;
+}
+
+/* macOS Electron titlebar drag region */
+.app-drag-region {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}

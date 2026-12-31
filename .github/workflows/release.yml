@@ -1,0 +1,45 @@
+name: Publicar versión
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Comprobar versión y repositorio
+        run: |
+          test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+          grep -qF "'$GITHUB_REPOSITORY'" electron/updateConfig.ts
+      - run: npm ci
+      - run: npm run shell:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist:dmg
+      - name: Leer las novedades
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message > notes.txt
+      - name: Firmar la actualización
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: UPDATE_NOTES="$(cat notes.txt)" node scripts/package-update.mjs
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest
+          --title "$GITHUB_REF_NAME" --notes-file notes.txt
+          release/Thyratron.dmg release/update.json release/update.bin

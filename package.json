@@ -1,0 +1,149 @@
+{
+  "name": "thyratron",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Thyratron — AI agent for macOS that runs on your own local models or API keys",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -n SERVER,WEB \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "ELECTRON_DEV=1 tsx watch server/index.ts",
+    "dev:web": "vite --port 5173",
+    "dev:electron": "npm run build:electron && concurrently -k -n SERVER,WEB,APP \"npm run dev:server\" \"npm run dev:web\" \"wait-on http://127.0.0.1:5173 http://127.0.0.1:5480/healthz && env -u ELECTRON_RUN_AS_NODE ELECTRON_DEV=1 electron .\"",
+    "build:web": "vite build",
+    "build:server": "node scripts/build-server.mjs",
+    "build:electron": "tsc -p electron/tsconfig.json",
+    "build": "npm run build:web && npm run build:server && npm run build:electron",
+    "start:hub": "npm run build:web && tsx server/index.ts --hub",
+    "start:app": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
+    "update:app": "node scripts/publish-hot-update.mjs",
+    "dist:dmg": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg --arm64 --publish never",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "shell:check": "node scripts/shell-fingerprint.mjs --check",
+    "shell:compatible": "node scripts/shell-fingerprint.mjs --compatible",
+    "shell:bump": "node scripts/shell-fingerprint.mjs --bump",
+    "package:update": "node scripts/package-update.mjs",
+    "release": "node scripts/release.mjs"
+  },
+  "build": {
+    "appId": "com.local.thyratron",
+    "productName": "Thyratron",
+    "afterPack": "build/afterPack.cjs",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "dist-electron/**/*",
+      "package.json",
+      "node_modules/playwright-core/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/playwright-core/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist",
+        "to": "web-dist"
+      },
+      {
+        "from": "dist-server",
+        "to": "server"
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": null
+    },
+    "dmg": {
+      "title": "Thyratron",
+      "artifactName": "Thyratron.dmg",
+      "icon": "build/icon.icns",
+      "contents": [
+        {
+          "x": 140,
+          "y": 200,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 200,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@monaco-editor/react": "^4.7.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "cron": "^4.3.0",
+    "express": "^5.1.0",
+    "js-yaml": "^4.1.0",
+    "katex": "^0.19.6",
+    "lucide-react": "^0.511.0",
+    "mermaid": "^13.0.0",
+    "playwright-core": "^1.66.1",
+    "prismjs": "^1.30.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "ws": "^8.18.2",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/express": "^5.0.2",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.15.21",
+    "@types/prismjs": "^1.26.5",
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.1.7",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3",
+    "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "overrides": {
+    "katex": "$katex",
+    "dompurify": "^3.5.2",
+    "app-builder-lib": {
+      "tar": "^8.2.3",
+      "semver": "^7.8.6"
+    },
+    "node-gyp": {
+      "tar": "^8.2.3"
+    },
+    "zod": "^4.6.7"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/javiermaciaacosta/thyratron.git"
+  }
+}
