@@ -70,6 +70,47 @@ function SecretInput({
   );
 }
 
+function SearchAccount() {
+  const [connected, setConnected] = useState<boolean | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState('');
+  const call = async (method: string) => {
+    const res = await fetch('/api/search-account', { method });
+    const json = (await res.json()) as { connected?: boolean; error?: string };
+    if (!res.ok) throw new Error(json.error || 'No se ha podido conectar.');
+    setConnected(Boolean(json.connected));
+  };
+  useEffect(() => void call('GET').catch(() => {}), []);
+  const toggle = async () => {
+    setError('');
+    setWaiting(!connected);
+    try {
+      await call(connected ? 'DELETE' : 'POST');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWaiting(false);
+    }
+  };
+  return (
+    <Field
+      label="Búsqueda web: cuenta de Exa"
+      hint="La búsqueda ya funciona gratis y sin cuenta, con un límite de uso. Si se te queda corta, entra con tu cuenta"
+    >
+      <button
+        type="button"
+        disabled={connected === null}
+        onClick={() => void toggle()}
+        className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-[13px] hover:bg-[var(--muted)] disabled:opacity-50"
+      >
+        {waiting ? <Loader2 size={14} className="animate-spin" /> : connected ? <Check size={14} className="text-[var(--success)]" /> : null}
+        {waiting ? 'Termina en el navegador…' : connected ? 'Conectado · Desconectar' : 'Conectar buscador'}
+      </button>
+      {error && <p className="mt-1 text-xs text-[var(--error)]">{error}</p>}
+    </Field>
+  );
+}
+
 export function SettingsDialog() {
   const {
     settingsOpen,
@@ -306,7 +347,8 @@ export function SettingsDialog() {
                       placeholder="https://api.openai.com/v1"
                     />
                   </Field>
-                  <Field label="Búsqueda web: Tavily API Key" hint="Opcional, de tavily.com. Sin ella se usan buscadores gratuitos (Exa, Parallel o DuckDuckGo), con un límite de uso">
+                  <SearchAccount />
+                  <Field label="Búsqueda web: Tavily API Key" hint="Alternativa opcional, de tavily.com. Si la pones, se usa primero">
                     <SecretInput
                       value={searchKey}
                       saved={settings.searchApiKey}

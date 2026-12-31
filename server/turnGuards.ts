@@ -15,7 +15,12 @@ const LOOKUPS = new Set([
 ]);
 /** Calls that neither change anything nor count as progress. */
 const NEUTRAL = new Set(['update_focus', 'update_steps', 'browser_snapshot', 'manage_task', 'browser_wait', 'browser_scroll']);
-const SEARCH_URL = /[?&](q|query|text|search_query)=/i;
+const WEB = new Set(['search_web', 'web_fetch', 'open_browser']);
+
+/** The person asks for research, not a quick answer. */
+export function wantsResearch(text: string): boolean {
+  return /\binvestiga|a fondo|en profundidad|exhaustiv|deep research|todo lo que (puedas|encuentres)|\b\d{2,}\s+(p[aá]ginas web|webs?|fuentes|sitios)\b/i.test(text);
+}
 
 /** Stops a model that keeps asking for the same thing, which small local models tend to do. */
 export class RepeatGuard {
@@ -23,6 +28,9 @@ export class RepeatGuard {
   private last = { key: '', output: '', times: 0 };
   private searches = 0;
   public refusals = 0;
+
+  /** `thorough`: the person wants as many sources as possible, so nothing tells the model to stop looking. */
+  constructor(private thorough = false) {}
 
   /** Old results were summarised, so reading them again is fair. */
   public forget() {
@@ -48,10 +56,10 @@ export class RepeatGuard {
     // Something may have changed (an edit, a command, a click), so looking again makes sense.
     else if (!NEUTRAL.has(name)) this.lookups.clear();
 
-    if (name === 'search_web' || (LOOKUPS.has(name) && SEARCH_URL.test(String(args.Url || '')))) {
+    if (WEB.has(name)) {
       this.searches++;
-      if (this.searches >= 8 && this.searches % 4 === 0) {
-        return `\n\n[AVISO] Llevas ${this.searches} búsquedas. Si ya tienes lo necesario, responde. Si no aparece, no insistas: responde con lo que sepas e indica qué no has podido confirmar.`;
+      if (!this.thorough && this.searches >= 8 && this.searches % 4 === 0) {
+        return `\n\n[AVISO] Llevas ${this.searches} consultas en internet. Si ya tienes lo necesario, responde. Si no aparece, no insistas: responde con lo que sepas e indica qué no has podido confirmar.`;
       }
     }
     return '';

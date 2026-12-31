@@ -1,3 +1,5 @@
+import { searchAccountToken } from './searchAccount.ts';
+
 export interface SearchHit {
   title: string;
   url: string;
@@ -64,10 +66,10 @@ async function searchTavily(query: string, apiKey: string, signal: AbortSignal):
 }
 
 /** Calls a tool of a public MCP search service. Both services used here offer keyless access for agents. */
-async function callSearchTool(url: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+async function callSearchTool(url: string, name: string, args: Record<string, unknown>, signal: AbortSignal, token?: string): Promise<string> {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
@@ -122,8 +124,9 @@ export async function searchWeb(
   apiKey?: string,
 ): Promise<{ hits: SearchHit[]; note?: string }> {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(60_000)]);
+  const exa = async (token?: string) => parseExa(await callSearchTool('https://mcp.exa.ai/mcp', 'web_search_exa', { query, numResults: 6 }, signal, token));
   const engines: [string, () => Promise<SearchHit[]>][] = [
-    ['Exa', async () => parseExa(await callSearchTool('https://mcp.exa.ai/mcp', 'web_search_exa', { query, numResults: 6 }, signal))],
+    ['Exa', () => exa()],
     [
       'Parallel',
       async () =>
@@ -133,6 +136,8 @@ export async function searchWeb(
     ],
     ['DuckDuckGo', () => searchDuckDuckGo(query, signal)],
   ];
+  const token = await searchAccountToken();
+  if (token) engines.unshift(['Exa (cuenta)', () => exa(token)]);
   if (apiKey?.trim()) engines.unshift(['Tavily', () => searchTavily(query, apiKey.trim(), signal)]);
 
   let keyError = '';

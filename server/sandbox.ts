@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { authTokenFile, DATA_ROOT, LEGACY_DATA_ROOT, MCP_CONFIG_FILE, realPathLoose, SETTINGS_FILE } from './paths.ts';
+import { SEARCH_ACCOUNT_FILE, authTokenFile, DATA_ROOT, LEGACY_DATA_ROOT, MCP_CONFIG_FILE, realPathLoose, SETTINGS_FILE } from './paths.ts';
 
 const SANDBOX_EXEC_BIN = '/usr/bin/sandbox-exec';
 
@@ -41,6 +41,7 @@ export function createSeatbeltProfile(opts: {
     SETTINGS_FILE,
     MCP_CONFIG_FILE,
     authTokenFile(port),
+    SEARCH_ACCOUNT_FILE,
     ...['browser-profile', 'runtime', 'runtime-next', 'runtime-prev'].map((d) => path.join(DATA_ROOT, d)),
     ...['settings.json', 'mcp_config.json', 'browser-profile'].map((d) => path.join(LEGACY_DATA_ROOT, d)),
   ]

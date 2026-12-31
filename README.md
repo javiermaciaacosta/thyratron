@@ -31,7 +31,7 @@ Abre **Ajustes → Proveedores y Modelos**, rellena lo que uses y pulsa **Guarda
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Ollama | `http://127.0.0.1:11434/v1` |
 
-**Búsqueda web.** Funciona sin configurar nada: usa el acceso gratuito de [Exa](https://exa.ai/docs/get-started/exa-mcp) y, si falla, [Parallel](https://docs.parallel.ai/integrations/mcp/search-mcp) o DuckDuckGo. Tienen un límite de uso; si buscas mucho, añade una clave de [Tavily](https://tavily.com) en Ajustes.
+**Búsqueda web.** Funciona sin configurar nada: usa el acceso gratuito de [Exa](https://exa.ai/docs/get-started/exa-mcp) y, si falla, [Parallel](https://docs.parallel.ai/integrations/mcp/search-mcp) o DuckDuckGo. Tienen un límite de uso; si buscas mucho, pulsa **Conectar buscador** en Ajustes para entrar con tu propia cuenta de Exa, o añade una clave de [Tavily](https://tavily.com).
 
 El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 

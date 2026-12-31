@@ -26,6 +26,7 @@ import {
 } from './gitService.ts';
 import { mcpManager } from './mcpManager.ts';
 import { listAllModels } from './omlxClient.ts';
+import { connectSearchAccount, disconnectSearchAccount, searchAccountConnected } from './searchAccount.ts';
 import { isMacSandboxAvailable } from './sandbox.ts';
 import { lanAddresses, redactSettings, sanitizeSettingsPatch, ServerSecurity } from './security.ts';
 import { DEFAULT_SETTINGS, store } from './store.ts';
@@ -596,6 +597,24 @@ app.get('/api/mcp/servers/:name/resource', async (req, res) => {
 });
 
 // ================= Automations =================
+app.get('/api/search-account', (_req, res) => {
+  res.json({ connected: searchAccountConnected() });
+});
+
+app.post('/api/search-account', async (_req, res) => {
+  try {
+    await connectSearchAccount();
+    res.json({ connected: true });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/search-account', async (_req, res) => {
+  await disconnectSearchAccount();
+  res.json({ connected: false });
+});
+
 app.get('/api/automations', (_req, res) => {
   res.json(store.listAutomations());
 });

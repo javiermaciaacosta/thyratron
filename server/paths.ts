@@ -6,6 +6,8 @@ export const DATA_ROOT = path.join(os.homedir(), '.thyratron');
 /** Folder used under the app's previous name; it may still hold API keys. */
 export const LEGACY_DATA_ROOT = path.join(os.homedir(), '.antigravity-local');
 export const SETTINGS_FILE = path.join(DATA_ROOT, 'settings.json');
+/** The "auth-token" prefix keeps it out of the agent's reach. */
+export const SEARCH_ACCOUNT_FILE = path.join(DATA_ROOT, 'auth-token-search.json');
 export const MCP_CONFIG_FILE = path.join(DATA_ROOT, 'mcp_config.json');
 
 export function authTokenFile(port: number): string {

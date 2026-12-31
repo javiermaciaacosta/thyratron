@@ -148,6 +148,7 @@ test('sandboxed commands can write the workspace but not read credentials', { sk
       run('echo hi > in.txt && cat in.txt'),
       run('cat ../.thyratron/settings.json'),
       run('cat ../.thyratron/auth-token-${PORT}'),
+      run('cat ../.thyratron/auth-token-search.json'),
       run('echo x > ../.thyratron/settings.json'),
       run('echo x > ../outside.txt'),
     ]));`;
@@ -158,6 +159,7 @@ test('sandboxed commands can write the workspace but not read credentials', { sk
     fs.mkdirSync(path.join(base, '.thyratron'));
     fs.writeFileSync(path.join(base, '.thyratron', 'settings.json'), '{}');
     fs.writeFileSync(path.join(base, '.thyratron', `auth-token-${PORT}`), 'x');
+    fs.writeFileSync(path.join(base, '.thyratron', 'auth-token-search.json'), 'x');
     const r = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
       env: { ...process.env, HOME: base, THYRATRON_PORT: String(PORT) },
       encoding: 'utf-8',
