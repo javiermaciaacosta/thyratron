@@ -22,7 +22,7 @@ declare global {
     continuous: boolean;
     interimResults: boolean;
     onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-    onerror: (() => void) | null;
+    onerror: ((ev: { error: string }) => void) | null;
     onend: (() => void) | null;
     start: () => void;
     stop: () => void;

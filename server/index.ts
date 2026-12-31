@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { installBuiltinSkills } from './builtinSkills.ts';
 import { AgentHarness } from './agentHarness.ts';
 import { automationScheduler } from './automationScheduler.ts';
 import { browserManager } from './browserManager.ts';
@@ -41,7 +42,7 @@ const security = new ServerSecurity(PORT, REMOTE_ACCESS, process.env.ELECTRON_DE
 const app = express();
 app.disable('x-powered-by');
 app.use(security.middleware);
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '80mb' }));
 
 const server = http.createServer(app);
 const eventClients = new Set<WebSocket>();
@@ -55,6 +56,7 @@ function broadcastEvent(event: ServerEvent) {
   }
 }
 
+installBuiltinSkills();
 const harness = new AgentHarness(broadcastEvent);
 browserManager.setEmitter(broadcastEvent);
 
@@ -641,7 +643,7 @@ server.listen(PORT, BIND_HOST, () => {
   // The desktop shell signs in by itself; print the link only when run from a terminal.
   if (process.stdout.isTTY || process.env.ELECTRON_DEV === '1' || process.argv.includes('--hub')) {
     const uiPort = process.env.ELECTRON_DEV === '1' ? 5173 : PORT;
-    console.log(`[electron] Abre en tu navegador: http://127.0.0.1:${uiPort}${security.loginPath()}`);
+    console.log(`[thyratron] Abre en tu navegador: http://127.0.0.1:${uiPort}${security.loginPath()}`);
   }
 });
 

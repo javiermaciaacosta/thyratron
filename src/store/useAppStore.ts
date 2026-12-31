@@ -619,6 +619,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         break;
       }
 
+      case 'settings:updated': {
+        void api.getSettings().then((settings) => set({ settings }));
+        break;
+      }
+
+      case 'customizations:updated': {
+        void get().refreshCustomizations();
+        void get().refreshAutomations();
+        break;
+      }
+
       case 'browser:updated': {
         const b = ev.payload as AppState['browserLive'];
         set({ browserLive: b });

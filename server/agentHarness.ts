@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { automationScheduler } from './automationScheduler.ts';
 import { browserManager, type BrowserSnapshot } from './browserManager.ts';
 import {
+  createUserSkill,
   discoverRules,
   discoverSkills,
   runLifecycleEventHooks,
@@ -14,6 +16,8 @@ import {
   runPreToolHooks,
 } from './customizationLoader.ts';
 import { flattenFiles } from './gitService.ts';
+import { generateWithProvider } from './imageProviders.ts';
+import { inlineLocalImages, looksBinary } from './macDocuments.ts';
 import { mcpManager } from './mcpManager.ts';
 import { readAnyFileMultimodal } from './multimodalReader.ts';
 import { streamUniversalCompletion, type OpenAIMessage, type OpenAIToolSpec } from './omlxClient.ts';
@@ -23,17 +27,20 @@ import type {
   Artifact,
   AskQuestionItem,
   Attachment,
+  AutomationConfig,
   BackgroundTask,
   ChecklistStep,
   Conversation,
   ConversationTurn,
   MentionRef,
   ServerEvent,
+  SkillDefinition,
   SubagentSummary,
   ToolCallRecord,
 } from './types.ts';
 import { DATA_ROOT, isInside, isSensitivePath } from './paths.ts';
 import { isAutoAllowedCommand } from './permissions.ts';
+import { htmlToText, searchWeb } from './webSearch.ts';
 import { executePythonWorkflow } from './workflowRunner.ts';
 
 const execFileAsync = promisify(execFile);
@@ -94,6 +101,11 @@ interface ToolExecutionOutput {
   imageDataUrls?: string[];
 }
 
+function skillInstructions(skill: SkillDefinition): string {
+  const body = fs.readFileSync(skill.path, 'utf-8').slice(0, 24_000);
+  return `[SKILL ${skill.name}] Sigue estas instrucciones. Sus archivos están en ${path.dirname(skill.path)}:\n${body}`;
+}
+
 const PARALLEL_SAFE_TOOLS = new Set([
   'read_file',
   'list_dir',
@@ -116,7 +128,7 @@ const SLASH_PROMPTS: Record<string, string> = {
   '/grill-me':
     '[MODO ENTREVISTA DE DISEÑO] Antes de implementar nada, usa `ask_question` para hacer preguntas concretas sobre requisitos ambiguos, decisiones de arquitectura y restricciones.',
   '/browser':
-    '[MODO NAVEGADOR] Usa `open_browser`, `browser_inspect` (captura visual y DOM real con Chrome) y `web_fetch` para inspeccionar, probar o verificar la página web indicada.',
+    '[MODO NAVEGADOR] Usa `open_browser`, `browser_navigate`, `browser_snapshot` (con IncludeVision para ver la página), `browser_click`, `browser_type` y `web_fetch` para inspeccionar, probar o verificar la página web indicada.',
   '/swarm':
     '[MODO SWARM MULTI-AGENTE] Usa la herramienta `swarm` para crear trabajadores especializados con roles propios en paralelo sobre una pizarra compartida y consolida sus resultados.',
   '/teamwork':
@@ -124,9 +136,9 @@ const SLASH_PROMPTS: Record<string, string> = {
   '/workflow':
     '[MODO DYNAMIC WORKFLOW] Usa `run_workflow` con un script Python asíncrono (`agent()`, `parallel()`, `pipeline()`, `phase()`, `with_budget()`) para orquestar agentes en paralelo.',
   '/automation':
-    '[MODO AUTOMATIZACIÓN] Ayuda al usuario a diseñar una automatización programada (cron), especificando cadencia, zona horaria y prompt autocontenido.',
+    '[MODO AUTOMATIZACIÓN] Ayuda al usuario a definir la cadencia y un prompt autocontenido, y crea la tarea programada con `manage_automation`.',
   '/theme':
-    '[MODO TEMA VISUAL] Ayuda al usuario a diseñar una paleta de colores personalizada (modo oscuro/claro, tokens de superficie y sintaxis) para Thyratron.',
+    '[MODO TEMA VISUAL] Ayuda al usuario a diseñar una paleta de colores personalizada (modo oscuro/claro, con buen contraste) y aplícala con `create_theme`.',
 };
 
 export class AgentHarness {
@@ -135,6 +147,7 @@ export class AgentHarness {
   private pendingQuestions = new Map<string, PendingQuestionWaiter>();
   private taskProcesses = new Map<string, ChildProcess>();
   private customSubagents = new Map<string, CustomSubagentDef>();
+  private timers = new Set<NodeJS.Timeout>();
   private swarms = new Map<string, SwarmState>();
   private emitFn: (event: ServerEvent) => void;
 
@@ -226,7 +239,7 @@ export class AgentHarness {
         function: {
           name: 'read_file',
           description:
-            'Lee texto, código, imágenes (PNG/JPG/WebP/GIF inyectadas a visión multimodal), PDFs (por páginas + vista visual), hojas Excel (.xlsx), Word (.docx), PowerPoint (.pptx) y metadatos/fotogramas de vídeo/audio.',
+            'Lee texto, código, imágenes (PNG/JPG/WebP/GIF inyectadas a visión multimodal), PDFs (por páginas + vista visual), Excel (.xlsx), Word (.docx, .doc), PowerPoint (.pptx), RTF, ODT y metadatos/fotogramas de vídeo/audio.',
           parameters: {
             type: 'object',
             properties: {
@@ -237,6 +250,7 @@ export class AgentHarness {
               EndPage: { type: 'integer', description: 'Página final inclusiva (para PDF).' },
               SheetIndex: { type: 'integer', description: 'Hoja 1-indexed (para Excel .xlsx).' },
               IncludeImages: { type: 'boolean', description: 'True para renderizar también vista visual de PDF.' },
+              Ocr: { type: 'boolean', description: 'True para reconocer el texto de imágenes o PDF escaneados (más lento).' },
             },
             required: ['Path'],
           },
@@ -642,17 +656,34 @@ export class AgentHarness {
         function: {
           name: 'generate_image',
           description:
-            'Genera una imagen PNG y la guarda como Artifact visible. Usa OpenAI Images / Gemini Imagen si hay API key configurada, o renderiza HTML/SVG de alta resolución en local con Chrome (ideal para diagramas, iconos, UI mockups y gráficos).',
+            'Genera una imagen PNG y la guarda como Artifact visible. Con Html dibuja en local y sin coste (diagramas, iconos, carteles, gráficos). Sin Html usa el modelo de imagen de OpenAI o Gemini, si hay API key (fotos e ilustraciones).',
           parameters: {
             type: 'object',
             properties: {
               Prompt: { type: 'string', description: 'Descripción detallada de la imagen a generar.' },
-              Html: { type: 'string', description: 'HTML/SVG opcional para renderizar localmente a PNG en alta resolución sin coste.' },
+              Html: { type: 'string', description: 'Documento HTML o SVG completo que se convierte en PNG. Obligatorio si no hay API key de imágenes.' },
               Title: { type: 'string', description: 'Título del artifact.' },
               Width: { type: 'integer', description: 'Ancho en píxeles (defecto 1024).' },
               Height: { type: 'integer', description: 'Alto en píxeles (defecto 1024).' },
             },
             required: ['Prompt'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'create_pdf',
+          description: 'Crea un PDF (A4) a partir de HTML con CSS. Admite imágenes locales del workspace en <img src>.',
+          parameters: {
+            type: 'object',
+            properties: {
+              OutputPath: { type: 'string', description: 'Ruta del PDF, terminada en .pdf.' },
+              Html: { type: 'string', description: 'Documento HTML completo.' },
+              SourcePath: { type: 'string', description: 'Archivo .html existente, en lugar de Html.' },
+              Landscape: { type: 'boolean', description: 'True para página horizontal.' },
+            },
+            required: ['OutputPath'],
           },
         },
       },
@@ -674,6 +705,61 @@ export class AgentHarness {
 
     if (!isSubagent) {
       base.push(
+        {
+          type: 'function',
+          function: {
+            name: 'create_skill',
+            description: 'Guarda una skill reutilizable del usuario, disponible en todos sus proyectos como /nombre.',
+            parameters: {
+              type: 'object',
+              properties: {
+                Name: { type: 'string', description: 'Nombre corto en minúsculas y con guiones.' },
+                Description: { type: 'string', description: 'Qué hace y cuándo debe usarse, en una frase.' },
+                Instructions: { type: 'string', description: 'Instrucciones completas en Markdown.' },
+              },
+              required: ['Name', 'Description', 'Instructions'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'manage_automation',
+            description:
+              'Crea, lista, activa, desactiva, ejecuta o elimina tareas programadas recurrentes. Solo se ejecutan con la app abierta. Para un aviso único usa schedule.',
+            parameters: {
+              type: 'object',
+              properties: {
+                Action: { type: 'string', enum: ['list', 'create', 'enable', 'disable', 'run', 'delete'] },
+                Id: { type: 'string', description: 'Id de la tarea (todas las acciones salvo list y create).' },
+                Name: { type: 'string' },
+                Cron: { type: 'string', description: 'Expresión cron de 5 campos, ej. "0 9 * * 1-5".' },
+                Prompt: { type: 'string', description: 'Instrucción autocontenida que se ejecutará cada vez.' },
+                ReuseConversation: { type: 'boolean', description: 'True para usar siempre la misma conversación.' },
+              },
+              required: ['Action'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'create_theme',
+            description: 'Crea un tema visual de la app y lo aplica. Colores en formato #rrggbb.',
+            parameters: {
+              type: 'object',
+              properties: {
+                Name: { type: 'string' },
+                Mode: { type: 'string', enum: ['dark', 'light'] },
+                Background: { type: 'string' },
+                Card: { type: 'string', description: 'Color de tarjetas, algo distinto del fondo.' },
+                Foreground: { type: 'string', description: 'Color del texto, con contraste alto.' },
+                Primary: { type: 'string', description: 'Color de acento.' },
+              },
+              required: ['Name', 'Mode', 'Background', 'Card', 'Foreground', 'Primary'],
+            },
+          },
+        },
         {
           type: 'function',
           function: {
@@ -874,12 +960,18 @@ export class AgentHarness {
         ? `\n\n<workspace_rules>\n${rules.map((r) => `## ${r.name} (${r.scope})\n${r.content}`).join('\n\n')}\n</workspace_rules>`
         : '';
 
+    // Project, user and built-in skills first. The rest are listed by name to keep the prompt small.
+    const rank = { workspace: 0, global: 1, builtin: 2, plugin: 3 };
+    const ordered = [...skills].sort((x, y) => rank[x.scope] - rank[y.scope]);
+    const detailed = ordered.slice(0, 60);
+    const others = ordered.slice(60);
     const skillsBlock =
       skills.length > 0
-        ? `\n\n<available_skills>\nSi alguna skill aplica a la petición, lee primero su SKILL.md con read_file:\n${skills
-            .slice(0, 60)
-            .map((s) => `- ${s.name} (${s.path}): ${s.description.slice(0, 180)}`)
-            .join('\n')}\n</available_skills>`
+        ? `\n\n<available_skills>\nSi alguna skill encaja con la petición, lee primero su SKILL.md con read_file y síguelo:\n${detailed
+            .map((sk) => `- ${sk.name} (${sk.path}): ${sk.description.slice(0, 180)}`)
+            .join('\n')}${
+            others.length > 0 ? `\nOtras (usa la ruta para leerlas):\n${others.map((sk) => `- ${sk.name} (${sk.path})`).join('\n')}` : ''
+          }\n</available_skills>`
         : '';
 
     const mcpServers = mcpManager.listServers().filter((s) => s.status === 'connected');
@@ -905,10 +997,11 @@ Política de ejecución: ${settings.executionPolicy} (sandbox macOS Seatbelt: ${
 Nivel de razonamiento: ${conv.effort.toUpperCase()}.
 
 Directrices clave:
-- Usa herramientas reales (\`read_file\`, \`write_file\`, \`edit_file\`, \`find_files\`, \`search_files\`, \`list_dir\`, \`run_command\`, \`manage_task\`, \`search_web\`, \`browser_navigate\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_scroll\`, \`browser_press_key\`, \`browser_eval\`, \`browser_screenshot\`, \`browser_tabs\`, \`write_artifact\`, \`update_steps\`, \`update_focus\`, \`schedule\`, \`invoke_subagent\`, \`run_workflow\`, \`swarm\`) en lugar de inventar salidas.
+- Usa herramientas reales (\`read_file\`, \`write_file\`, \`edit_file\`, \`find_files\`, \`search_files\`, \`list_dir\`, \`run_command\`, \`manage_task\`, \`search_web\`, \`browser_navigate\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_scroll\`, \`browser_press_key\`, \`browser_eval\`, \`browser_screenshot\`, \`browser_tabs\`, \`write_artifact\`, \`create_pdf\`, \`generate_image\`, \`update_steps\`, \`update_focus\`, \`schedule\`, \`invoke_subagent\`, \`run_workflow\`, \`swarm\`) en lugar de inventar salidas.
 - Para navegar e interactuar con CUALQUIER página web (clics, formularios, búsquedas, leer contenido dinámico JS, capturas), usa \`browser_navigate\` y luego \`browser_click\`/\`browser_type\` con los refs \`[e1]\`, \`[e2]\`... que devuelve el snapshot.
 - Para tareas con 3 o más pasos, usa \`update_steps\` y \`update_focus\` para mantener informado al usuario en vivo.
 - Para informes extensos, planes de implementación o widgets interactivos HTML (Generative UI con Tailwind), usa \`write_artifact\`. Cuando crees un widget HTML inline compacto, pon \`InlineEmbed: true\`.
+- Entrega los documentos (PDF, Word, Excel, PowerPoint) como archivos reales en el workspace, y comprueba que existen antes de darlos por hechos.
 - Cuando menciones archivos locales en tus respuestas, usa enlaces Markdown clicables \`[nombre](file:///ruta/absoluta)\`.
 - Responde siempre en el mismo idioma que el usuario, con precisión y claridad.${isSubagent ? '\nEres un subagente especializado: completa tu misión específica de forma concisa y devuelve un resumen estructurado.' : ''}${extraSystemPrompt ? `\n\n${extraSystemPrompt}` : ''}${rulesBlock}${skillsBlock}${mcpBlock}`;
   }
@@ -961,12 +1054,13 @@ Directrices clave:
       return 'deny';
     }
 
-    const fileTools = ['read_file', 'write_file', 'edit_file', 'list_dir', 'find_files', 'search_files'];
+    const fileTools = ['read_file', 'write_file', 'edit_file', 'list_dir', 'find_files', 'search_files', 'create_pdf'];
     const isFileTool = fileTools.includes(toolCall.name);
     const fileUrl = /^file:\/\//i.exec(String(toolCall.args.Url || '')) ? String(toolCall.args.Url) : '';
     let targetPath = '';
     if (isFileTool) {
-      targetPath = typeof toolCall.args.Path === 'string' && toolCall.args.Path ? toolCall.args.Path : workspacePath;
+      const requested = toolCall.name === 'create_pdf' ? toolCall.args.OutputPath : toolCall.args.Path;
+      targetPath = typeof requested === 'string' && requested ? requested : workspacePath;
     } else if (fileUrl) {
       try {
         targetPath = fileURLToPath(fileUrl);
@@ -1000,11 +1094,11 @@ Directrices clave:
     if (targetPath) {
       const { resolved, insideWorkspace } = this.resolveSafePath(targetPath, workspacePath);
       const insideArtifacts = isInside(store.artifactsRoot, resolved);
-      const isWrite = ['write_file', 'edit_file'].includes(toolCall.name);
+      const isWrite = ['write_file', 'edit_file', 'create_pdf'].includes(toolCall.name);
       const geminiConfig = path.join(os.homedir(), '.gemini', 'config');
       const insideSkills =
         !isWrite &&
-        [DATA_ROOT, geminiConfig].some(
+        [DATA_ROOT, path.join(DATA_ROOT, 'builtin'), geminiConfig].some(
           (root) => isInside(path.join(root, 'skills'), resolved) || isInside(path.join(root, 'plugins'), resolved),
         );
       if (!insideWorkspace && !insideArtifacts && !insideSkills) {
@@ -1049,6 +1143,18 @@ Directrices clave:
       needsApproval = true;
       reason = reason || 'Ejecutar un script Python (sin sandbox). Revisa el código antes de permitirlo.';
     }
+    // These keep acting in later conversations, so the user always sees them first.
+    if (toolCall.name === 'create_skill') {
+      needsApproval = true;
+      reason = reason || `Guardar la skill "${String(toolCall.args.Name)}" para todos tus proyectos`;
+    }
+    if (toolCall.name === 'manage_automation' && toolCall.args.Action !== 'list') {
+      needsApproval = true;
+      const what = toolCall.args.Name || toolCall.args.Id || '';
+      reason =
+        reason ||
+        `Tareas programadas · ${String(toolCall.args.Action)} "${String(what)}"${toolCall.args.Cron ? ` (${String(toolCall.args.Cron)})` : ''}`;
+    }
     if (policy !== 'auto' && toolCall.name === 'call_mcp_tool') {
       needsApproval = true;
       reason = reason || `Usar la herramienta MCP ${String(toolCall.args.ServerName)}/${String(toolCall.args.ToolName)}`;
@@ -1062,6 +1168,10 @@ Directrices clave:
     const usesInternet =
       ['search_web', 'web_fetch', 'browser_navigate', 'open_browser'].includes(toolCall.name) ||
       (toolCall.name === 'browser_tabs' && Boolean(toolCall.args.Url));
+    if (internetPolicy === 'deny' && usesInternet && !fileUrl) {
+      toolCall.approvalReason = 'Acceso a Internet deshabilitado por política.';
+      return 'deny';
+    }
     if (internetPolicy === 'ask' && usesInternet && !fileUrl) {
       needsApproval = true;
       reason = reason || `Acceder a Internet: ${String(toolCall.args.Url || toolCall.args.query || '')}`;
@@ -1118,6 +1228,7 @@ Directrices clave:
           endPage: args.EndPage ? Number(args.EndPage) : undefined,
           sheetIndex: args.SheetIndex ? Number(args.SheetIndex) : undefined,
           includeImages: Boolean(args.IncludeImages),
+          ocr: Boolean(args.Ocr),
         });
       }
 
@@ -1176,7 +1287,7 @@ Directrices clave:
           typeof args.Path === 'string' && args.Path
             ? this.resolveSafePath(args.Path, workspacePath).resolved
             : workspacePath;
-        const files = flattenFiles(base, 400).filter((f) => !f.isDirectory);
+        const files = flattenFiles(base, 10_000).filter((f) => !f.isDirectory);
         let regex: RegExp;
         try {
           regex = new RegExp(query, 'i');
@@ -1188,7 +1299,7 @@ Directrices clave:
           if (hits.length >= 60) break;
           try {
             const stat = fs.statSync(f.path);
-            if (stat.size > 512_000) continue;
+            if (stat.size > 2_000_000 || looksBinary(f.path)) continue;
             const lines = fs.readFileSync(f.path, 'utf-8').split('\n');
             for (let i = 0; i < lines.length; i++) {
               if (regex.test(lines[i])) {
@@ -1214,7 +1325,7 @@ Directrices clave:
           typeof args.Path === 'string' && args.Path
             ? this.resolveSafePath(args.Path, workspacePath).resolved
             : workspacePath;
-        const files = flattenFiles(base, 1200);
+        const files = flattenFiles(base, 20_000);
         let regex: RegExp;
         try {
           regex = new RegExp(pattern, 'i');
@@ -1315,23 +1426,9 @@ Directrices clave:
         if (!query) throw new Error('Consulta de búsqueda vacía.');
         const settings = store.getSettings();
         if (settings.internetAccess === 'deny') throw new Error('Acceso a Internet deshabilitado por política.');
-        const resp = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' },
-          signal,
-        });
-        const html = await resp.text();
-        const results: string[] = [];
-        const linkRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>|class="result__snippet"[^>]*>([\s\S]*?)<\/div>)?/g;
-        let m: RegExpExecArray | null;
-        while ((m = linkRe.exec(html)) !== null && results.length < 8) {
-          let href = m[1];
-          const uddg = href.match(/uddg=([^&]+)/);
-          if (uddg) href = decodeURIComponent(uddg[1]);
-          const title = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-          const snippet = (m[3] || m[4] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-          results.push(`${results.length + 1}. **${title}**\n   URL: ${href}${snippet ? `\n   ${snippet}` : ''}`);
-        }
-        return results.length > 0 ? results.join('\n\n') : `Sin resultados web para "${query}".`;
+        const { hits, note } = await searchWeb(query, signal);
+        const lines = hits.map((hit, i) => `${i + 1}. **${hit.title}**\n   URL: ${hit.url}${hit.snippet ? `\n   ${hit.snippet}` : ''}`);
+        return `${lines.join('\n\n') || `Sin resultados web para "${query}".`}${note ? `\n\n${note}` : ''}`;
       }
 
       case 'open_browser': {
@@ -1476,10 +1573,22 @@ Directrices clave:
         const secs = Math.max(2, Math.min(86_400, Number(args.DurationSeconds) || 30));
         const prompt = String(args.Prompt || '');
         if (!prompt) throw new Error('Prompt del temporizador vacío.');
-        setTimeout(() => {
+        const fire = () => {
+          const current = store.getConversation(conv.id);
+          if (!current) return;
+          // Never run two turns at once in the same conversation.
+          if (current.runState !== 'idle') return arm(5000);
           void this.sendUserMessage(conv.id, { content: `[TEMPORIZADOR DISPARADO]: ${prompt}` });
-        }, secs * 1000);
-        return `Temporizador programado para dentro de ${secs} segundos.`;
+        };
+        const arm = (ms: number) => {
+          const timer = setTimeout(() => {
+            this.timers.delete(timer);
+            fire();
+          }, ms);
+          this.timers.add(timer);
+        };
+        arm(secs * 1000);
+        return `Temporizador programado para dentro de ${secs} segundos. Se pierde si se cierra la app.`;
       }
 
       case 'generate_image': {
@@ -1492,42 +1601,13 @@ Directrices clave:
         const savePath = path.join(store.getArtifactDir(conv.id), filename);
         const settings = store.getSettings();
 
-        let generatedVia = 'local-chrome-svg';
-        if (!html && settings.openaiApiKey?.trim()) {
-          const base = (settings.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-          const imgRes = await fetch(`${base}/images/generations`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
-            },
-            body: JSON.stringify({
-              model: 'gpt-image-1',
-              prompt,
-              size: `${width}x${height}`,
-            }),
-            signal,
-          });
-          if (imgRes.ok) {
-            const data = (await imgRes.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
-            const first = data.data?.[0];
-            if (first?.b64_json) {
-              fs.writeFileSync(savePath, Buffer.from(first.b64_json, 'base64'));
-              generatedVia = 'openai-gpt-image-1';
-            } else if (first?.url) {
-              const dl = await fetch(first.url, { signal });
-              fs.writeFileSync(savePath, Buffer.from(await dl.arrayBuffer()));
-              generatedVia = 'openai-gpt-image-1';
-            }
-          }
-        }
-
-        if (!fs.existsSync(savePath)) {
-          const safePrompt = prompt.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] || c));
-          const renderDoc =
-            html ||
-            `<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 25% 25%,#1e293b,#090d16);font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:#e2e8f0;padding:64px;box-sizing:border-box;"><div style="text-align:center;max-width:85%"><div style="font-size:20px;letter-spacing:0.15em;text-transform:uppercase;color:#38bdf8;margin-bottom:20px">Thyratron</div><div style="font-size:38px;font-weight:700;line-height:1.3">${safePrompt}</div></div></body></html>`;
-          await browserManager.renderHtmlToPng(renderDoc, savePath, width, height);
+        let generatedVia = 'dibujo local';
+        if (html) {
+          await browserManager.renderHtmlToPng(html, savePath, width, height);
+        } else {
+          const image = await generateWithProvider(settings, prompt, width, height, signal);
+          fs.writeFileSync(savePath, image.data);
+          generatedVia = image.via;
         }
 
         const art: Artifact = {
@@ -1554,19 +1634,68 @@ Directrices clave:
         };
       }
 
+      case 'create_pdf': {
+        const { resolved: output, insideWorkspace } = this.resolveSafePath(String(args.OutputPath || ''), workspacePath);
+        if (!/\.pdf$/i.test(output)) throw new Error('OutputPath debe terminar en .pdf.');
+        const allowed = (file: string) =>
+          !isSensitivePath(file) && (isInside(workspacePath, file) || isInside(store.getArtifactDir(conv.id), file));
+        let html = String(args.Html || '');
+        let baseDir = workspacePath;
+        if (!html && args.SourcePath) {
+          const source = this.resolveSafePath(String(args.SourcePath), workspacePath).resolved;
+          if (!allowed(source)) throw new Error('SourcePath debe estar dentro del workspace.');
+          html = fs.readFileSync(source, 'utf-8');
+          baseDir = path.dirname(source);
+        }
+        if (!html.trim()) throw new Error('Indica Html o SourcePath.');
+        await browserManager.renderHtmlToPdf(inlineLocalImages(html, baseDir, allowed), output, Boolean(args.Landscape));
+        const rel = path.relative(workspacePath, output);
+        if (insideWorkspace && !conv.modifiedFiles.includes(rel)) conv.modifiedFiles.push(rel);
+        return `PDF creado en ${output} (${Math.ceil(fs.statSync(output).size / 1024)} KB). Revísalo con read_file e IncludeImages: true.`;
+      }
+
+      case 'create_skill': {
+        const [name, description, body] = [args.Name, args.Description, args.Instructions].map((v) => String(v || '').trim());
+        if (!name || !description || !body) throw new Error('Name, Description e Instructions son obligatorios.');
+        const skill = createUserSkill(name, description, body);
+        this.emit({ type: 'customizations:updated', payload: null });
+        return `Skill guardada en ${skill.path}. Se usa escribiendo /${skill.name} en el chat.`;
+      }
+
+      case 'manage_automation': {
+        return this.manageAutomation(conv, args);
+      }
+
+      case 'create_theme': {
+        const label = String(args.Name || '').trim();
+        const colors = { background: args.Background, card: args.Card, foreground: args.Foreground, primary: args.Primary };
+        for (const [key, value] of Object.entries(colors)) {
+          if (!/^#[0-9a-f]{6}$/i.test(String(value))) throw new Error(`Color inválido en ${key}: usa #rrggbb.`);
+        }
+        const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        if (!id) throw new Error('Name no es válido.');
+        const seeds = { ...(colors as Record<string, string>), sidebar: String(args.Background) };
+        store.saveCustomTheme({ id, label, mode: args.Mode === 'light' ? 'light' : 'dark', seeds });
+        store.updateSettings({ themeId: id });
+        this.emit({ type: 'customizations:updated', payload: null });
+        this.emit({ type: 'settings:updated', payload: null });
+        return `Tema "${label}" creado y aplicado. Se puede cambiar en Plugins → Temas.`;
+      }
+
       case 'web_fetch': {
         const url = String(args.Url || '');
         if (!/^https?:\/\//i.test(url)) throw new Error('URL inválida.');
         this.checkDomainPolicy(url);
-        const resp = await fetch(url, { signal });
-        const rawText = await resp.text();
-        const cleaned = rawText
-          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 12_000);
+        const resp = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        });
+        const type = resp.headers.get('content-type') || '';
+        if (/^(image|audio|video|font)\/|pdf|zip|octet-stream|officedocument/i.test(type)) {
+          throw new Error(`La URL es un archivo (${type}). Descárgalo con run_command (curl -L -o) y ábrelo con read_file.`);
+        }
+        const raw = await resp.text();
+        const cleaned = (/html|xml/i.test(type) ? htmlToText(raw) : raw).slice(0, 12_000);
         return `HTTP ${resp.status} (${url}):\n${cleaned}`;
       }
 
@@ -1587,7 +1716,13 @@ Directrices clave:
 
         const answers = await new Promise<Record<string, string | string[]>>((resolve) => {
           this.pendingQuestions.set(qId, { resolve });
+          const release = () => {
+            if (this.pendingQuestions.delete(qId)) resolve({});
+          };
+          if (signal.aborted) release();
+          else signal.addEventListener('abort', release, { once: true });
         });
+        if (signal.aborted) throw new Error('Pregunta cancelada.');
         assistantTurn.pendingQuestion.answered = true;
         assistantTurn.pendingQuestion.answers = answers;
         conv.runState = 'running';
@@ -1702,6 +1837,66 @@ Directrices clave:
       default:
         throw new Error(`Herramienta desconocida: ${toolCall.name}`);
     }
+  }
+
+  private manageAutomation(conv: Conversation, args: Record<string, unknown>): string {
+    const action = String(args.Action || 'list');
+    const all = store.listAutomations();
+    if (action === 'list') {
+      return (
+        all
+          .map((a) => `${a.id} [${a.enabled ? 'activa' : 'desactivada'}] ${a.displayName} (${a.cron}) próxima: ${a.enabled ? a.nextRunAt || '?' : '-'}`)
+          .join('\n') || 'No hay tareas programadas.'
+      );
+    }
+    if (action === 'create') {
+      const [name, cron, prompt] = [args.Name, args.Cron, args.Prompt].map((v) => String(v || '').trim());
+      if (!name || !cron || !prompt) throw new Error('Name, Cron y Prompt son obligatorios.');
+      if (cron.split(/\s+/).length !== 5) throw new Error('Cron debe tener 5 campos: minuto hora día mes día-semana.');
+      const created: AutomationConfig = {
+        id: crypto.randomUUID().slice(0, 10),
+        displayName: name,
+        description: cron,
+        cron,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        prompt,
+        projectId: conv.projectId,
+        model: conv.model,
+        reuseConversation: Boolean(args.ReuseConversation),
+        enabled: true,
+        runs: [],
+      };
+      store.upsertAutomation(created);
+      automationScheduler.syncAll();
+      const saved = store.listAutomations().find((a) => a.id === created.id) || created;
+      if (saved.lastStatus === 'error') {
+        store.deleteAutomation(created.id);
+        throw new Error(saved.lastError || 'Cron inválido.');
+      }
+      this.emit({ type: 'automation:updated', payload: saved });
+      return `Tarea "${name}" creada y activa (id ${saved.id}). Próxima ejecución: ${saved.nextRunAt}. Solo se ejecuta con la app abierta.`;
+    }
+
+    const target = all.find((a) => a.id === String(args.Id || ''));
+    if (!target) throw new Error('No existe ninguna tarea con ese Id. Usa Action: list.');
+    if (action === 'run') {
+      void automationScheduler.triggerNow(target.id);
+      return `Tarea "${target.displayName}" en marcha en su propia conversación.`;
+    }
+    if (action === 'delete') {
+      store.deleteAutomation(target.id);
+      automationScheduler.syncAll();
+      this.emit({ type: 'customizations:updated', payload: null });
+      return `Tarea "${target.displayName}" eliminada.`;
+    }
+    if (action === 'enable' || action === 'disable') {
+      target.enabled = action === 'enable';
+      store.upsertAutomation(target);
+      automationScheduler.syncAll();
+      this.emit({ type: 'automation:updated', payload: target });
+      return `Tarea "${target.displayName}" ${target.enabled ? 'activada' : 'desactivada'}.`;
+    }
+    throw new Error(`Acción no reconocida: ${action}`);
   }
 
   private emitSwarm(conversationId: string) {
@@ -2128,6 +2323,22 @@ Directrices clave:
     return `Contexto compactado con resumen inteligente (${older.length} turnos sintetizados).`;
   }
 
+  /** Keeps attached files on disk so tools can read and edit the originals. */
+  private saveAttachments(conv: Conversation, attachments: Attachment[]) {
+    const dir = path.join(store.getArtifactDir(conv.id), 'uploads');
+    for (const att of attachments) {
+      const base64 = att.dataUrl?.match(/^data:[^,]*;base64,(.*)$/s)?.[1];
+      delete att.path;
+      if (!base64) continue;
+      const name = path.basename(att.name).replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^\.+/, '') || 'archivo';
+      const file = path.join(dir, `${crypto.randomBytes(3).toString('hex')}-${name}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, Buffer.from(base64, 'base64'));
+      att.path = file;
+      if (!att.mimeType.startsWith('image/')) delete att.dataUrl;
+    }
+  }
+
   public async sendUserMessage(
     conversationId: string,
     opts: {
@@ -2170,6 +2381,7 @@ Directrices clave:
 
     const isFirstTurn = conv.turns.length === 0;
     if (opts.attachments && opts.attachments.length > 0) {
+      this.saveAttachments(conv, opts.attachments);
       conv.uploads = [...conv.uploads, ...opts.attachments];
     }
 
@@ -2236,14 +2448,18 @@ Directrices clave:
     const systemPrompt = this.buildSystemPrompt(conv, workspacePath, opts.isSubagent, opts.extraSystemPrompt);
     const messages: OpenAIMessage[] = [{ role: 'system', content: systemPrompt }];
 
+    const skills = discoverSkills(workspacePath);
     for (const turn of conv.turns) {
       if (turn.role === 'system') {
         messages.push({ role: 'system', content: turn.content });
       } else if (turn.role === 'user') {
         let userText = turn.content;
-        const slashMatch = userText.trim().match(/^(\/[a-z-]+)/i);
+        const slashMatch = userText.trim().match(/^(\/[\w-]+)/);
         if (slashMatch && SLASH_PROMPTS[slashMatch[1].toLowerCase()]) {
           userText = `${SLASH_PROMPTS[slashMatch[1].toLowerCase()]}\n\nPetición del usuario:\n${userText}`;
+        } else if (slashMatch) {
+          const skill = skills.find((sk) => sk.name === slashMatch[1].slice(1));
+          if (skill) userText = `${skillInstructions(skill)}\n\nPetición del usuario:\n${userText}`;
         }
         if (turn.quotedText) {
           userText = `Texto citado:\n> ${turn.quotedText}\n\n${userText}`;
@@ -2251,10 +2467,17 @@ Directrices clave:
         if (turn.mentions && turn.mentions.length > 0) {
           const mentionContext: string[] = [];
           for (const m of turn.mentions) {
-            if (m.type === 'file') {
+            const skill = m.type === 'skill' ? skills.find((sk) => sk.path === m.value) : undefined;
+            if (skill) {
+              mentionContext.push(skillInstructions(skill));
+            } else if (m.type === 'file') {
               try {
                 const { resolved } = this.resolveSafePath(m.value, workspacePath);
                 if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+                  if (looksBinary(resolved) || /\.(pdf|rtf)$/i.test(resolved)) {
+                    mentionContext.push(`Archivo mencionado @${m.label}: ${resolved} (ábrelo con read_file)`);
+                    continue;
+                  }
                   const snippet = fs.readFileSync(resolved, 'utf-8').slice(0, 12_000);
                   mentionContext.push(`### Archivo mencionado @${m.label} (${resolved})\n\`\`\`\n${snippet}\n\`\`\``);
                 }
@@ -2274,6 +2497,13 @@ Directrices clave:
           userText +=
             '\n\nArchivos adjuntos:\n' +
             textAttachments.map((a) => `--- ${a.name} ---\n${a.textContent?.slice(0, 15_000)}`).join('\n\n');
+        }
+
+        const savedAttachments = (turn.attachments || []).filter((a) => a.path);
+        if (savedAttachments.length > 0) {
+          userText += `\n\nArchivos adjuntos guardados en disco (ábrelos con read_file):\n${savedAttachments
+            .map((a) => `- ${a.name}: ${a.path}`)
+            .join('\n')}`;
         }
 
         if (imageAttachments.length > 0) {
@@ -2316,13 +2546,17 @@ Directrices clave:
     }
 
     const tools = this.getToolSpecs(opts.isSubagent);
-    const maxRounds = opts.isSubagent ? 12 : 24;
+    const maxRounds = opts.isSubagent ? 30 : 80;
+    let reachedLimit = true;
     let finalAssistantText = '';
     let stopContinuations = 0;
 
     try {
       for (let round = 0; round < maxRounds; round++) {
-        if (ctrl.signal.aborted) break;
+        if (ctrl.signal.aborted) {
+          reachedLimit = false;
+          break;
+        }
 
         // PreInvocation hooks
         const preHook = await runLifecycleEventHooks({
@@ -2334,7 +2568,10 @@ Directrices clave:
         for (const msg of preHook.injectedMessages) {
           messages.push({ role: 'system', content: msg });
         }
-        if (preHook.terminationBehavior === 'terminate') break;
+        if (preHook.terminationBehavior === 'terminate') {
+          reachedLimit = false;
+          break;
+        }
 
         const roundModel =
           conv.mode === 'orchestrator' && !opts.isSubagent
@@ -2408,6 +2645,7 @@ Directrices clave:
             });
             continue;
           }
+          reachedLimit = false;
           break;
         }
 
@@ -2559,7 +2797,19 @@ Directrices clave:
         for (const msg of postHook.injectedMessages) {
           messages.push({ role: 'system', content: msg });
         }
-        if (postHook.terminationBehavior === 'terminate') break;
+        if (postHook.terminationBehavior === 'terminate') {
+          reachedLimit = false;
+          break;
+        }
+      }
+      if (reachedLimit) {
+        finalAssistantText = `He parado tras ${maxRounds} pasos seguidos sin terminar. Escribe «continúa» para seguir.`;
+        conv.turns.push({
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: finalAssistantText,
+          createdAt: new Date().toISOString(),
+        });
       }
     } catch (err) {
       if (!ctrl.signal.aborted) {

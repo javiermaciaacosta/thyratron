@@ -5,6 +5,12 @@ import { BUILTIN_THEMES } from '../lib/themes';
 import { useAppStore } from '../store/useAppStore';
 
 const TABS = ['Skills', 'Reglas', 'MCP Servers', 'Hooks', 'Temas'] as const;
+const SCOPES = {
+  workspace: { rank: 0, label: 'proyecto' },
+  global: { rank: 1, label: 'tuya' },
+  builtin: { rank: 2, label: 'incluida' },
+  plugin: { rank: 3, label: 'plugin' },
+};
 const inp =
   'w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-1.5 text-[13px] outline-none focus:border-[var(--primary)]';
 
@@ -111,9 +117,14 @@ export function PluginsView() {
                 Guardar skill
               </button>
             </div>
-            <div className="mb-2 text-xs text-[var(--muted-foreground)]">{skills.length} skills detectadas</div>
+            <div className="mb-2 text-xs text-[var(--muted-foreground)]">
+              {skills.length} skills disponibles. El agente las usa solo cuando encajan; también puedes escribir{' '}
+              <code>/nombre</code> en el chat.
+            </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {skills.map((s) => (
+              {[...skills]
+                .sort((a, b) => SCOPES[a.scope].rank - SCOPES[b.scope].rank)
+                .map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -122,7 +133,7 @@ export function PluginsView() {
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-[13px] font-medium">{s.name}</span>
-                    <span className="rounded bg-[var(--muted)] px-1.5 text-[10px] uppercase text-[var(--muted-foreground)]">{s.scope}</span>
+                    <span className="rounded bg-[var(--muted)] px-1.5 text-[10px] uppercase text-[var(--muted-foreground)]">{SCOPES[s.scope].label}</span>
                   </div>
                   <p className="mt-1 line-clamp-2 text-xs text-[var(--muted-foreground)]">{s.description}</p>
                 </button>

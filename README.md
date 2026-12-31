@@ -35,6 +35,25 @@ El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 
 **APIs en la nube (opcional).** Anthropic, Google Gemini, OpenAI, OpenRouter u otra API compatible con OpenAI. La app carga la lista de modelos disponible en tu cuenta. El uso lo factura cada proveedor.
 
+## Qué puede hacer
+
+- Leer y editar archivos, ejecutar comandos y manejar un navegador real.
+- Leer PDF (también escaneados), Word, Excel, PowerPoint e imágenes, y crear documentos nuevos.
+- Repartir trabajo entre varios agentes, programar tareas recurrentes y conectar servidores MCP.
+- Crear imágenes: carteles y diagramas en local, o fotos e ilustraciones con una API key de OpenAI o Gemini.
+
+**Skills incluidas.** Son guías que el agente sigue cuando encajan con lo que pides. También puedes llamarlas escribiendo `/nombre` en el chat:
+
+| Para | Skills |
+|---|---|
+| Documentos | `excel`, `word`, `powerpoint`, `pdf`, `resumir`, `escribir`, `traducir` |
+| Datos e investigación | `analizar-datos`, `investigar`, `navegar-web`, `planificar` |
+| Programación | `crear-web`, `depurar`, `revisar-codigo`, `escribir-pruebas`, `refactorizar`, `explicar-proyecto`, `seguridad`, `git` |
+| Tu Mac | `organizar-archivos`, `automatizar-mac`, `imagen-video-audio` |
+| Ampliar la app | `crear-skill` |
+
+Puedes crear las tuyas en **Plugins y personalización** o pidiéndoselo al agente. Las tareas programadas solo se ejecutan con la app abierta.
+
 ## Privacidad y seguridad
 
 - **Tus claves** se guardan en `~/.thyratron/settings.json`, en texto plano y con permisos solo para tu usuario. La interfaz solo muestra los últimos caracteres.
@@ -63,6 +82,7 @@ npm run dist:dmg       # genera release/Thyratron.dmg
 | `electron/` | Ventana y arranque de la app |
 | `server/` | Servidor local, agente, permisos y proveedores |
 | `src/` | Interfaz en React |
+| `skills/` | Skills incluidas; cada carpeta es una |
 | `tests/` | Pruebas de permisos, proveedores, seguridad y actualizaciones |
 | `scripts/` | Compilación y publicación |
 

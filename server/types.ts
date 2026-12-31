@@ -312,6 +312,8 @@ export interface ServerEvent {
     | 'automation:updated'
     | 'browser:updated'
     | 'swarm:updated'
+    | 'settings:updated'
+    | 'customizations:updated'
     | 'notification';
   conversationId?: string;
   payload: unknown;

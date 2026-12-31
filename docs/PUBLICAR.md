@@ -14,7 +14,7 @@ El comando pasa las pruebas y sube la versión. GitHub compila, firma y publica 
 
 | Qué cambias | ¿Se actualiza solo? |
 |---|---|
-| Interfaz (`src/`) y servidor, agente o proveedores (`server/`) | Sí |
+| Interfaz (`src/`), skills (`skills/`) y servidor, agente o proveedores (`server/`) | Sí |
 | Dependencias de `package.json`, salvo las dos de abajo | Sí |
 | La carpeta `electron/`, Electron o `playwright-core` | No: forman el «cascarón» y solo cambian con el DMG |
 

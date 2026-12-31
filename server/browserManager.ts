@@ -357,7 +357,7 @@ export class BrowserManager {
     this.wirePage(page);
     this.activePage = page;
     if (url) {
-      const target = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+      const target = /^(https?|file):\/\//i.test(url) ? url : `https://${url}`;
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 25_000 });
       await page.waitForTimeout(500);
     }
@@ -383,6 +383,39 @@ export class BrowserManager {
       await page.waitForTimeout(250);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       await page.screenshot({ path: outPath, type: 'png' });
+    } finally {
+      await browser.close();
+    }
+  }
+
+  /** Loads a page in a background tab, without touching the one the agent is using. */
+  public async fetchHtml(url: string): Promise<string> {
+    await this.ensurePage();
+    const page = await this.context!.newPage();
+    try {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      return await page.content();
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
+
+  /** Scripts are off: the document may contain text copied from anywhere. */
+  public async renderHtmlToPdf(html: string, outPath: string, landscape = false): Promise<void> {
+    const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
+    try {
+      const context = await browser.newContext({ javaScriptEnabled: false });
+      const page = await context.newPage();
+      await page.setContent(html, { waitUntil: 'networkidle', timeout: 20_000 }).catch(() => {});
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      await page.pdf({
+        path: outPath,
+        format: 'A4',
+        landscape,
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: { top: '18mm', bottom: '18mm', left: '16mm', right: '16mm' },
+      });
     } finally {
       await browser.close();
     }

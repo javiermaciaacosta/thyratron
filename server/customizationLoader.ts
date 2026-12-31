@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { exec } from 'node:child_process';
 import yaml from 'js-yaml';
+import { BUILTIN_SKILLS_DIR } from './builtinSkills.ts';
 import type { HookDefinition, RuleDefinition, SkillDefinition } from './types.ts';
 
 const GLOBAL_LOCAL_DIR = path.join(os.homedir(), '.thyratron');
@@ -80,6 +81,9 @@ export function discoverSkills(workspacePath?: string): SkillDefinition[] {
     }
   }
 
+  // A skill with the same name in the project or in the user's folder replaces the built-in one.
+  addAll(scanSkillsDir(BUILTIN_SKILLS_DIR, 'builtin'));
+
   addAll(scanSkillsDir(path.join(GLOBAL_GEMINI_DIR, 'skills'), 'global'));
   const geminiPluginsDir = path.join(GLOBAL_GEMINI_DIR, 'plugins');
   if (fs.existsSync(geminiPluginsDir)) {
@@ -135,7 +139,6 @@ export function discoverHooks(workspacePath?: string): HookDefinition[] {
   const out: HookDefinition[] = [];
   const candidates = [
     workspacePath ? path.join(workspacePath, '.agents', 'hooks.json') : null,
-    path.join(os.homedir(), '.thyratron', 'hooks.json'),
     path.join(GLOBAL_LOCAL_DIR, 'hooks.json'),
   ].filter(Boolean) as string[];
 

@@ -142,7 +142,7 @@ export async function executePythonWorkflow(opts: {
   const fullCode = `${WORKFLOW_PRELUDE}
 CONVERSATION_ID = ${JSON.stringify(opts.parentConversationId)}
 WORKSPACES = (${JSON.stringify(opts.cwd)},)
-args = ${JSON.stringify(opts.args || {})}
+args = json.loads(${JSON.stringify(JSON.stringify(opts.args || {}))})
 
 async def __agy_workflow_main__():
 ${indented}

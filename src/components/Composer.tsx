@@ -29,6 +29,7 @@ const SLASH_COMMANDS = [
   { cmd: '/compact', desc: 'Compactar el contexto de la conversación' },
 ];
 
+const MAX_ATTACHMENT = 15 * 1024 * 1024;
 const EFFORTS: Conversation['effort'][] = ['low', 'medium', 'high', 'extra'];
 const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', extra: 'Extra' };
 const MODES: { id: Conversation['mode']; label: string }[] = [
@@ -119,8 +120,15 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
   const mentionMatch = text.match(/@([^\s@]*)$/);
 
   const slashItems = useMemo(
-    () => (slashMatch ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith('/' + slashMatch[1])) : []),
-    [text],
+    () => {
+      if (!slashMatch) return [];
+      const rank = { workspace: 0, global: 1, builtin: 2, plugin: 3 };
+      const fromSkills = [...skills]
+        .sort((a, b) => rank[a.scope] - rank[b.scope])
+        .map((s) => ({ cmd: `/${s.name}`, desc: s.description }));
+      return [...SLASH_COMMANDS, ...fromSkills].filter((c) => c.cmd.startsWith('/' + slashMatch[1]));
+    },
+    [text, skills],
   );
 
   const mentionItems = useMemo(() => {
@@ -177,7 +185,11 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
       setText((prev) => (prev ? `${prev.trim()} ${chunk.trim()}` : chunk.trim()));
       requestAnimationFrame(() => taRef.current && autoGrow(taRef.current));
     };
-    rec.onerror = () => setListening(false);
+    rec.onerror = (ev) => {
+      setListening(false);
+      if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+      window.alert('El dictado integrado no está disponible aquí. Usa el de macOS: pon el cursor en el mensaje y pulsa dos veces la tecla fn (se activa en Ajustes del Sistema → Teclado → Dictado).');
+    };
     rec.onend = () => setListening(false);
     recognitionRef.current = rec;
     setListening(true);
@@ -189,14 +201,20 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
     const out: Attachment[] = [];
     for (const f of Array.from(files)) {
       const att: Attachment = { id: crypto.randomUUID(), name: f.name, mimeType: f.type || 'text/plain', size: f.size };
-      if (f.type.startsWith('image/')) {
+      if (f.size > MAX_ATTACHMENT) {
+        window.alert(`${f.name} supera los 15 MB. Guárdalo en la carpeta del proyecto y menciónalo con @.`);
+        continue;
+      }
+      const head = new Uint8Array(await f.slice(0, 8000).arrayBuffer());
+      const isText = !f.type.startsWith('image/') && !/\.(pdf|rtf)$/i.test(f.name) && !head.includes(0);
+      if (isText && f.size < 2_000_000) {
+        att.textContent = await f.text();
+      } else {
         att.dataUrl = await new Promise<string>((res) => {
           const r = new FileReader();
           r.onload = () => res(String(r.result));
           r.readAsDataURL(f);
         });
-      } else if (f.size < 2_000_000) {
-        att.textContent = await f.text().catch(() => '');
       }
       out.push(att);
     }
@@ -281,11 +299,12 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
         }}
       >
         {popup && (
-          <div className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-[460px] overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-2xl">
+          <div className="absolute bottom-full left-0 z-30 mb-2 agy-scroll max-h-[340px] w-full max-w-[460px] overflow-y-auto rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-2xl">
             {popup === 'slash'
               ? slashItems.map((c, i) => (
                   <button
                     key={c.cmd}
+                    ref={i === sel ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -294,7 +313,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                     className={`flex w-full flex-col px-3 py-2 text-left ${i === sel ? 'bg-[var(--muted)]' : ''}`}
                   >
                     <span className="font-mono text-[13px] text-[var(--primary)]">{c.cmd}</span>
-                    <span className="text-xs text-[var(--muted-foreground)]">{c.desc}</span>
+                    <span className="line-clamp-2 text-xs text-[var(--muted-foreground)]">{c.desc}</span>
                   </button>
                 ))
               : mentionItems.map((m, i) => (
@@ -331,7 +350,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
             )}
             {attachments.map((a) => (
               <span key={a.id} className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--muted)] px-2 py-1 text-xs">
-                {a.dataUrl ? <img src={a.dataUrl} alt="" className="h-5 w-5 rounded object-cover" /> : <Paperclip size={12} />}
+                {a.dataUrl && a.mimeType.startsWith('image/') ? <img src={a.dataUrl} alt="" className="h-5 w-5 rounded object-cover" /> : <Paperclip size={12} />}
                 {a.name}
                 <button type="button" aria-label="Quitar adjunto" onClick={() => setAttachments((x) => x.filter((y) => y.id !== a.id))}>
                   <X size={12} />
