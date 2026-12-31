@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Check, Eye, EyeOff, Loader2, RefreshCw, ShieldCheck, Wifi } from 'lucide-react';
+import { Check, Eye, EyeOff, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { AppSettings } from '../../server/types';
 import { BUILTIN_THEMES } from '../lib/themes';
 import { openInstaller } from '../lib/api';
-import { useAppStore } from '../store/useAppStore';
+import { SETTINGS_TABS as TABS, useAppStore } from '../store/useAppStore';
 import { Dialog } from './Dialog';
+import { PhoneSetup } from './PhoneSetup';
 
-const TABS = ['Proveedores y Modelos', 'Permisos', 'Apariencia', 'Voz y Red'] as const;
+
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
@@ -115,6 +116,7 @@ export function SettingsDialog() {
   const {
     settingsOpen,
     setSettingsOpen,
+    settingsTab: tab,
     settings,
     updateSettings,
     omlxModels,
@@ -128,7 +130,6 @@ export function SettingsDialog() {
     checkUpdates,
   } = useAppStore();
 
-  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]);
   const [url, setUrl] = useState('');
   const [key, setKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
@@ -232,14 +233,14 @@ export function SettingsDialog() {
 
   return (
     <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Ajustes" width={880}>
-      <div className="flex gap-6">
-        <nav className="w-48 shrink-0 space-y-0.5">
+      <div className="flex gap-6 phone:flex-col phone:gap-3">
+        <nav className="agy-scroll w-48 shrink-0 space-y-0.5 phone:-mx-4 phone:flex phone:w-auto phone:gap-1 phone:space-y-0 phone:overflow-x-auto phone:border-b phone:border-[var(--border)] phone:px-3 phone:pb-2">
           {TABS.map((t) => (
             <button
               key={t}
               type="button"
-              onClick={() => setTab(t)}
-              className={`block w-full rounded-lg px-3 py-2 text-left text-[13px] ${
+              onClick={() => setSettingsOpen(true, t)}
+              className={`block w-full rounded-lg px-3 py-2 text-left text-[13px] phone:w-auto phone:shrink-0 phone:py-3 ${
                 t === tab ? 'bg-[var(--muted)] font-medium' : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]'
               }`}
             >
@@ -285,7 +286,7 @@ export function SettingsDialog() {
                     {providersStatus?.omlx.online ? `${providersStatus.omlx.count} modelos` : 'Offline'}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 phone:grid-cols-1">
                   <Field label="URL base" hint="LM Studio: http://127.0.0.1:1234/v1 · Ollama: http://127.0.0.1:11434/v1">
                     <input
                       className={input}
@@ -308,7 +309,7 @@ export function SettingsDialog() {
 
               <div className="rounded-xl border border-[var(--border)] p-3">
                 <div className="mb-1 text-[13px] font-semibold">APIs en la nube y búsqueda (opcional)</div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 phone:grid-cols-1">
                   <Field label="Anthropic API Key" hint="Carga los modelos Claude de tu cuenta">
                     <SecretInput
                       value={anthropicKey}
@@ -372,7 +373,7 @@ export function SettingsDialog() {
                 {savedNotice && <span className="text-xs text-[var(--success)]">¡Guardado y catálogo actualizado!</span>}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 border-t border-[var(--border)] pt-3">
+              <div className="grid grid-cols-2 gap-3 phone:grid-cols-1 border-t border-[var(--border)] pt-3">
                 <Field label="Modelo por defecto">
                   {modelSel(settings.defaultModel, (v) => set({ defaultModel: v }))}
                 </Field>
@@ -397,6 +398,8 @@ export function SettingsDialog() {
               </div>
             </form>
           )}
+
+          {tab === 'Móvil' && <PhoneSetup />}
 
           {tab === 'Permisos' && (
             <>
@@ -518,7 +521,7 @@ export function SettingsDialog() {
             </>
           )}
 
-          {tab === 'Voz y Red' && (
+          {tab === 'General' && (
             <div className="space-y-3">
               <div className="text-[13px] font-semibold">Notificaciones y Modo Voz</div>
               <label className="flex items-center gap-2 text-[13px]">
@@ -545,28 +548,6 @@ export function SettingsDialog() {
                 />
                 Leer respuestas en voz alta automáticamente (Voice Reply)
               </label>
-
-              <div className="mt-4 border-t border-[var(--border)] pt-4">
-                <div className="mb-1 flex items-center gap-2 text-[13px] font-semibold">
-                  <Wifi size={15} /> Control Remoto en red local (Móvil / iPad)
-                </div>
-                <p className="mb-2 text-xs text-[var(--muted-foreground)]">
-                  Permite controlar tu agente desde el móvil o tablet en la misma red Wi-Fi. Quien tenga el enlace controla este Mac, y la conexión no va cifrada: úsalo solo en redes de confianza.
-                </p>
-                <label className="flex items-center gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings.remoteAccessEnabled)}
-                    onChange={(e) => set({ remoteAccessEnabled: e.target.checked })}
-                  />
-                  Escuchar en red local (se aplica al reiniciar la app)
-                </label>
-                {networkInfo?.remoteUrl && (
-                  <div className="mt-2 break-all rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 px-3 py-2 font-mono text-xs">
-                    Enlace privado (cambia en cada inicio): <span className="text-[var(--link)]">{networkInfo.remoteUrl}</span>
-                  </div>
-                )}
-              </div>
 
               <div className="mt-4 border-t border-[var(--border)] pt-4">
                 <div className="mb-1 text-[13px] font-semibold">Actualizaciones</div>

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { installBuiltinSkills } from './builtinSkills.ts';
 import { AgentHarness } from './agentHarness.ts';
@@ -28,7 +29,8 @@ import { mcpManager } from './mcpManager.ts';
 import { listAllModels } from './omlxClient.ts';
 import { connectSearchAccount, disconnectSearchAccount, searchAccountConnected } from './searchAccount.ts';
 import { isMacSandboxAvailable } from './sandbox.ts';
-import { lanAddresses, redactSettings, sanitizeSettingsPatch, ServerSecurity } from './security.ts';
+import { PhoneAccess } from './phoneAccess.ts';
+import { isTailscaleAddress, lanAddresses, redactSettings, sanitizeSettingsPatch, ServerSecurity } from './security.ts';
 import { DEFAULT_SETTINGS, store } from './store.ts';
 import { terminalManager } from './terminalManager.ts';
 import type { AutomationConfig, CustomThemePlugin, ServerEvent } from './types.ts';
@@ -38,7 +40,8 @@ const DIST_DIR = process.env.THYRATRON_DIST_DIR || path.resolve(process.cwd(), '
 
 // Fixed at startup: changing the setting takes effect on the next launch.
 const REMOTE_ACCESS = Boolean(store.getSettings().remoteAccessEnabled);
-const security = new ServerSecurity(PORT, REMOTE_ACCESS, process.env.ELECTRON_DEV === '1');
+const phone = new PhoneAccess(PORT, REMOTE_ACCESS);
+const security = new ServerSecurity(PORT, REMOTE_ACCESS, process.env.ELECTRON_DEV === '1', phone);
 
 const app = express();
 app.disable('x-powered-by');
@@ -88,11 +91,13 @@ void mcpManager.connectAllEnabled();
 // ================= WebSocket Router =================
 const wss = new WebSocketServer({ noServer: true });
 
-server.on('upgrade', (req, socket, head) => {
+const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
   if (!security.allowUpgrade(req)) {
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     return;
   }
+  const device = security.phoneOf(req);
+  if (device) phone.track(socket, device);
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
   if (url.pathname === '/ws/events') {
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -143,7 +148,8 @@ server.on('upgrade', (req, socket, head) => {
   }
 
   socket.destroy();
-});
+};
+server.on('upgrade', onUpgrade);
 
 /** Agent-generated documents must never run with the app's own origin, even if opened directly. */
 function isolateDocument(res: express.Response, filePath: string) {
@@ -206,7 +212,7 @@ app.get('/api/update/status', (_req, res) => {
 });
 
 app.get('/api/network/info', (_req, res) => {
-  const lanIp = lanAddresses()[0] || null;
+  const lanIp = lanAddresses().find((ip) => !isTailscaleAddress(ip)) || null;
   const settings = store.getSettings();
   res.json({
     port: PORT,
@@ -217,6 +223,33 @@ app.get('/api/network/info', (_req, res) => {
     remoteAccessEnabled: Boolean(settings.remoteAccessEnabled),
     macSandboxAvailable: isMacSandboxAvailable(),
   });
+});
+
+// ================= Phone access (Tailscale) =================
+/** A paired phone can use the app, but not add phones or change this access. */
+const onlyOnMac: express.RequestHandler = (req, res, next) => {
+  if (security.hasSession(req)) return next();
+  res.status(403).json({ error: 'Esto se cambia desde la app en el Mac.' });
+};
+
+app.get('/api/phone', async (req, res) => {
+  res.json({ ...(await phone.status()), onMac: security.hasSession(req) });
+});
+
+app.post('/api/phone', onlyOnMac, async (req, res) => {
+  await phone.configure(req.body || {});
+  res.json({ ...(await phone.status()), onMac: true });
+});
+
+app.post('/api/phone/pair', onlyOnMac, (_req, res) => {
+  const pairing = phone.newPairing();
+  if (pairing) res.json(pairing);
+  else res.status(409).json({ error: 'Tailscale no está conectado en este Mac.' });
+});
+
+app.delete('/api/phone/devices/:id', onlyOnMac, async (req, res) => {
+  phone.forget(String(req.params.id));
+  res.json({ ...(await phone.status()), onMac: true });
 });
 
 app.get('/api/omlx/status', async (_req, res) => {
@@ -664,6 +697,7 @@ if (fs.existsSync(DIST_DIR)) {
 const BIND_HOST = REMOTE_ACCESS ? '0.0.0.0' : '127.0.0.1';
 server.listen(PORT, BIND_HOST, () => {
   security.persistToken();
+  phone.start(() => http.createServer(app).on('upgrade', onUpgrade));
   console.log(`[thyratron] Server running at http://${BIND_HOST}:${PORT}`);
   // The desktop shell signs in by itself; print the link only when run from a terminal.
   if (process.stdout.isTTY || process.env.ELECTRON_DEV === '1' || process.argv.includes('--hub')) {
@@ -676,11 +710,13 @@ process.on('SIGINT', () => {
   void browserManager.close();
   automationScheduler.stopAll();
   terminalManager.killAll();
+  phone.stop();
   process.exit(0);
 });
 process.on('SIGTERM', () => {
   void browserManager.close();
   automationScheduler.stopAll();
   terminalManager.killAll();
+  phone.stop();
   process.exit(0);
 });

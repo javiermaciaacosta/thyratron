@@ -26,6 +26,8 @@ import type { FileTreeNode } from '../../server/gitService';
 import { api } from '../lib/api';
 import { useAppStore, type SidePanelTab } from '../store/useAppStore';
 import { Markdown } from './Markdown';
+import { isPhone } from '../lib/phone';
+import { PhoneBar, TapOutside } from './PhoneBar';
 
 const monacoTheme = () => (document.documentElement.classList.contains('dark') ? 'vs-dark' : 'light');
 const langFor = (p: string) => {
@@ -186,7 +188,7 @@ function FileView({ tab }: { tab: SidePanelTab }) {
           onClick={() => void save()}
           className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[var(--primary-foreground)] disabled:opacity-30"
         >
-          Guardar ⌘S
+          Guardar<span className="phone:hidden"> ⌘S</span>
         </button>
       </div>
       <div
@@ -205,6 +207,7 @@ function FileView({ tab }: { tab: SidePanelTab }) {
           value={content}
           options={{
             minimap: { enabled: false },
+            wordWrap: isPhone() ? 'on' : 'off',
             fontSize: 12.5,
             fontFamily: 'JetBrains Mono, monospace',
             scrollBeyondLastLine: false,
@@ -453,7 +456,7 @@ function BrowserView({ tab }: { tab: SidePanelTab }) {
   const isElectron = Boolean(window.thyratronDesktop?.isElectron);
 
   const initialUrl = tab.url || 'https://www.google.com';
-  const [mode, setMode] = useState<'webview' | 'live'>('webview');
+  const [mode, setMode] = useState<'webview' | 'live'>(isElectron ? 'webview' : 'live');
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [currentUrl, setCurrentUrl] = useState(initialUrl);
   const [loading, setLoading] = useState(false);
@@ -540,6 +543,8 @@ function BrowserView({ tab }: { tab: SidePanelTab }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-1 border-b border-[var(--border)] bg-[var(--sidebar)] px-2 py-1.5 text-xs">
+        {/* Only the desktop app can show other sites here; elsewhere the agent's browser is used. */}
+        {isElectron && (
         <button
           type="button"
           onClick={() => setMode('webview')}
@@ -549,6 +554,7 @@ function BrowserView({ tab }: { tab: SidePanelTab }) {
         >
           <Globe size={12} /> Navegador
         </button>
+        )}
         <button
           type="button"
           onClick={() => setMode('live')}
@@ -816,7 +822,7 @@ function McpAppView({ tab }: { tab: SidePanelTab }) {
 }
 
 export function SidePanel() {
-  const { tabs, activeTabId, setActiveTab, closeTab, sidePanelWidth, setSidePanelWidth, openTab, openNewTerminalTab } = useAppStore();
+  const { tabs, activeTabId, setActiveTab, closeTab, sidePanelWidth, setSidePanelWidth, openTab, openNewTerminalTab, toggleSidePanel } = useAppStore();
   const [menu, setMenu] = useState(false);
   const active = tabs.find((t) => t.id === activeTabId);
   const drag = useCallback(
@@ -836,14 +842,15 @@ export function SidePanel() {
   );
 
   return (
-    <div className="relative flex h-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--background)]" style={{ width: sidePanelWidth }}>
-      <div onMouseDown={drag} className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize" />
+    <div className="relative flex h-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--background)] phone:absolute phone:inset-0 phone:z-40 phone:!w-full phone:border-0 phone:safe-area" style={{ width: sidePanelWidth }}>
+      <PhoneBar title={active?.title || ''} onBack={toggleSidePanel} />
+      <div onMouseDown={drag} className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize phone:hidden" />
       <div className="flex items-center border-b border-[var(--border)] bg-[var(--sidebar)]">
         <div className="agy-scroll flex min-w-0 flex-1 overflow-x-auto">
           {tabs.map((t) => (
             <div
               key={t.id}
-              className={`group flex shrink-0 items-center gap-1.5 border-r border-[var(--border)] px-3 py-2 text-xs ${
+              className={`group flex shrink-0 items-center gap-1.5 border-r border-[var(--border)] px-3 py-2 text-xs phone:py-1 ${
                 t.id === activeTabId ? 'bg-[var(--background)]' : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]'
               }`}
             >
@@ -853,7 +860,7 @@ export function SidePanel() {
               <button
                 type="button"
                 aria-label="Cerrar pestaña"
-                className="rounded p-0.5 opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
+                className="rounded p-0.5 opacity-60 hover:bg-[var(--muted)] hover:opacity-100 phone:p-2.5"
                 onClick={() => closeTab(t.id)}
               >
                 <X size={11} />
@@ -865,11 +872,12 @@ export function SidePanel() {
           <button
             type="button"
             aria-label="Nueva pestaña"
-            className="p-2 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+            className="p-2 text-[var(--muted-foreground)] hover:bg-[var(--muted)] phone:p-3"
             onClick={() => setMenu(!menu)}
           >
             <Plus size={14} />
           </button>
+          {menu && <TapOutside onTap={() => setMenu(false)} />}
           {menu && (
             <div
               className="absolute right-0 z-20 w-40 rounded-xl border border-[var(--card-border)] bg-[var(--card)] py-1 text-[13px] shadow-xl"

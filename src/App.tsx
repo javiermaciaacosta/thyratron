@@ -6,6 +6,7 @@ import {
   GitFork,
   GitPullRequest,
   Globe,
+  Menu,
   Minimize2,
   MoreHorizontal,
   PanelLeft,
@@ -24,6 +25,8 @@ import { Sidebar } from './components/Sidebar';
 import { SidePanel } from './components/SidePanel';
 import { api, connectEventSocket, openInstaller } from './lib/api';
 import { useAppStore } from './store/useAppStore';
+import { PhoneBar, TapOutside } from './components/PhoneBar';
+import { useBackGesture, useIsPhone, useVisibleHeight } from './lib/phone';
 
 export default function App() {
   const {
@@ -48,6 +51,9 @@ export default function App() {
     createNewConversation,
     forkConversation,
     setCommandPaletteOpen,
+    commandPaletteOpen,
+    settingsOpen,
+    setMainView,
     settings,
     refreshOmlx,
     updateInfo,
@@ -57,9 +63,26 @@ export default function App() {
   const [moreMenu, setMoreMenu] = useState(false);
   const conv = conversations.find((c) => c.id === activeConversationId);
 
+  const phone = useIsPhone();
+  useVisibleHeight(phone);
+  const panelShown = mainView === 'chat' && sidePanelOpen && tabs.length > 0;
+  const overviewShown = mainView === 'chat' && Boolean(activeConversationId) && overviewOpen;
+  useBackGesture(
+    phone && (settingsOpen || commandPaletteOpen || sidebarOpen || panelShown || overviewShown || mainView !== 'chat'),
+    () => {
+      const s = useAppStore.getState();
+      if (s.commandPaletteOpen) s.setCommandPaletteOpen(false);
+      else if (s.settingsOpen) s.setSettingsOpen(false);
+      else if (s.sidebarOpen) s.setSidebarOpen(false);
+      else if (s.mainView !== 'chat') s.setMainView('chat');
+      else if (s.sidePanelOpen && s.tabs.length > 0) s.toggleSidePanel();
+      else if (s.overviewOpen) s.toggleOverview();
+    },
+  );
+
   useEffect(() => {
     void bootstrap();
-    const close = connectEventSocket(handleServerEvent);
+    const close = connectEventSocket(handleServerEvent, () => void useAppStore.getState().resync().catch(() => {}));
     const t = setInterval(() => void refreshOmlx(), 20000);
     const u = setInterval(() => void checkUpdates(), 8000);
     return () => {
@@ -122,7 +145,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full w-full bg-[var(--background)] text-[var(--foreground)]">
+    <div className="relative flex h-full w-full bg-[var(--background)] text-[var(--foreground)] phone:safe-area">
       {sidebarOpen ? (
         <Sidebar />
       ) : (
@@ -130,17 +153,28 @@ export default function App() {
           type="button"
           aria-label="Mostrar barra lateral"
           onClick={() => setSidebarOpen(true)}
-          className="app-no-drag absolute left-20 top-2.5 z-30 rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+          className="app-no-drag absolute left-20 top-2.5 z-30 phone:hidden rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
         >
           <PanelLeft size={15} />
         </button>
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col">
+        {mainView !== 'chat' && (
+          <PhoneBar title={mainView === 'automations' ? 'Tareas programadas' : 'Plugins'} onBack={() => setMainView('chat')} />
+        )}
         {mainView === 'chat' && (
-          <div className="app-drag-region flex h-11 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
-            <div className={`flex min-w-0 items-center gap-2 ${!sidebarOpen ? 'pl-24' : ''}`}>
-              <span className="truncate text-[13px] font-medium">{conv ? conv.title : 'Home'}</span>
+          <div className="app-drag-region flex h-11 shrink-0 items-center justify-between border-b border-[var(--border)] px-4 phone:h-12 phone:px-1.5">
+            <div className={`flex min-w-0 items-center gap-2 phone:pl-0 ${!sidebarOpen ? 'pl-24' : ''}`}>
+              <button
+                type="button"
+                aria-label="Abrir menú"
+                onClick={() => setSidebarOpen(true)}
+                className="hidden rounded-lg p-3 text-[var(--muted-foreground)] phone:block"
+              >
+                <Menu size={20} />
+              </button>
+              <span className="truncate text-[13px] font-medium">{conv ? conv.title : phone ? 'Thyratron' : 'Home'}</span>
               {gitSummary.isRepo && gitSummary.branch && (
                 <span className="hidden items-center gap-1 rounded-full bg-[var(--muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--muted-foreground)] sm:inline-flex">
                   <GitBranch size={11} /> {gitSummary.branch}
@@ -153,7 +187,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="app-no-drag flex items-center gap-1">
+            <div className="app-no-drag flex shrink-0 items-center gap-1 phone:gap-0">
               {updateInfo?.available && (
                 <button
                   type="button"
@@ -165,7 +199,7 @@ export default function App() {
                       window.location.reload();
                     }
                   }}
-                  className="mr-1 flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground)] shadow hover:opacity-95"
+                  className="mr-1 flex items-center gap-1.5 phone:hidden rounded-full bg-[var(--primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground)] shadow hover:opacity-95"
                 >
                   <RefreshCw size={11} /> Reiniciar y actualizar
                 </button>
@@ -176,7 +210,7 @@ export default function App() {
                   type="button"
                   title={`La versión ${updateInfo.installer.version} necesita descargar el instalador`}
                   onClick={() => openInstaller(updateInfo.installer!.url)}
-                  className="mr-1 flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground)] shadow hover:opacity-95"
+                  className="mr-1 flex items-center gap-1.5 phone:hidden rounded-full bg-[var(--primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground)] shadow hover:opacity-95"
                 >
                   <Download size={11} /> Descargar versión {updateInfo.installer.version}
                 </button>
@@ -187,7 +221,7 @@ export default function App() {
                   type="button"
                   title="Abrir Review / Git Diff"
                   onClick={() => openTab({ id: 'review', type: 'review', title: 'Review' })}
-                  className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                  className="flex items-center gap-1.5 phone:hidden rounded-lg px-2 py-1 text-xs text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
                 >
                   <GitPullRequest size={13} />
                   <span className="font-mono text-[11px]">
@@ -201,7 +235,7 @@ export default function App() {
                 type="button"
                 title="Nueva terminal interactiva"
                 onClick={() => void openNewTerminalTab()}
-                className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] phone:hidden"
               >
                 <Terminal size={14} />
               </button>
@@ -210,7 +244,7 @@ export default function App() {
                 type="button"
                 title="Abrir Navegador Chrome (En vivo)"
                 onClick={() => openLiveBrowserTab()}
-                className="relative rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                className="relative phone:hidden rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
               >
                 <Globe size={14} />
                 {browserLive.running && (
@@ -224,7 +258,7 @@ export default function App() {
                     type="button"
                     title="Mostrar/ocultar Panel Lateral (⌘⇧B)"
                     onClick={toggleSidePanel}
-                    className={`rounded-lg p-1.5 hover:bg-[var(--muted)] ${
+                    className={`rounded-lg p-1.5 hover:bg-[var(--muted)] phone:p-3 ${tabs.length === 0 ? 'phone:hidden' : ''} ${
                       sidePanelOpen && tabs.length > 0 ? 'text-[var(--primary)]' : 'text-[var(--muted-foreground)]'
                     }`}
                   >
@@ -235,7 +269,7 @@ export default function App() {
                     type="button"
                     title="Mostrar/ocultar Overview (⌘⌥O)"
                     onClick={toggleOverview}
-                    className={`rounded-lg p-1.5 hover:bg-[var(--muted)] ${
+                    className={`rounded-lg p-1.5 hover:bg-[var(--muted)] phone:p-3 ${
                       overviewOpen ? 'text-[var(--primary)]' : 'text-[var(--muted-foreground)]'
                     }`}
                   >
@@ -247,10 +281,11 @@ export default function App() {
                       type="button"
                       title="Más acciones"
                       onClick={() => setMoreMenu(!moreMenu)}
-                      className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                      className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] phone:p-3"
                     >
                       <MoreHorizontal size={14} />
                     </button>
+                    {moreMenu && <TapOutside onTap={() => setMoreMenu(false)} />}
                     {moreMenu && (
                       <div
                         className="absolute right-0 top-8 z-30 w-48 overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] py-1 text-[13px] shadow-xl"
@@ -258,7 +293,7 @@ export default function App() {
                       >
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--muted)] phone:py-3"
                           onClick={() => {
                             void forkConversation(conv.id);
                             setMoreMenu(false);
@@ -268,7 +303,7 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--muted)] phone:py-3"
                           onClick={() => {
                             void api.sendMessage(conv.id, { content: '/compact' });
                             setMoreMenu(false);
@@ -278,7 +313,7 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--muted)] phone:py-3"
                           onClick={exportMarkdown}
                         >
                           <Download size={13} /> Exportar Markdown
@@ -300,8 +335,8 @@ export default function App() {
         </div>
       </main>
 
-      {mainView === 'chat' && activeConversationId && overviewOpen && <OverviewPanel />}
-      {mainView === 'chat' && sidePanelOpen && tabs.length > 0 && <SidePanel />}
+      {overviewShown && <OverviewPanel />}
+      {panelShown && <SidePanel />}
 
       <SettingsDialog />
       <CommandPalette />

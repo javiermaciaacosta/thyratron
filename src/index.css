@@ -2,6 +2,17 @@
 @import "katex/dist/katex.min.css";
 @import "@xterm/xterm/css/xterm.css";
 
+/* Phones, upright or on their side. The desktop window is never this narrow. Keep in step with lib/phone.ts. */
+@custom-variant phone {
+  @media (max-width: 767px), (hover: none) and (max-height: 500px) {
+    @slot;
+  }
+}
+@custom-variant touch (@media (hover: none));
+@utility safe-area {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 :root {
   color-scheme: dark;
   --background: #0d0f12;
@@ -83,6 +94,24 @@ body,
   accent-color: var(--primary);
 }
 
+@media (max-width: 767px), (hover: none) and (max-height: 500px) {
+  html,
+  body,
+  #root {
+    height: var(--app-h, 100dvh);
+  }
+  body {
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+  }
+  /* Below 16px iPhones zoom into the field and the rest of the screen ends up out of reach. */
+  input:not([type='checkbox'], [type='radio'], [type='color']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 code,
 pre,
 .font-mono {
@@ -127,6 +156,19 @@ dialog.agy-dialog {
   overflow: hidden;
 }
 
+@media (max-width: 767px), (hover: none) and (max-height: 500px) {
+  dialog.agy-dialog {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    width: 100%;
+    max-width: none !important;
+    height: var(--app-h, 100dvh);
+    max-height: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+}
+
 dialog.agy-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -160,6 +202,22 @@ dialog.agy-dialog::backdrop {
   background-clip: text;
   color: transparent;
   animation: shimmerText 2.4s linear infinite;
+}
+
+.agy-prose {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  /* Wide tables scroll on their own instead of squeezing every word. */
+  .agy-prose table {
+    display: block;
+    overflow-x: auto;
+  }
+  .agy-prose th,
+  .agy-prose td {
+    min-width: 6rem;
+    overflow-wrap: break-word;
+  }
 }
 
 /* Scoped Prism syntax tokens */

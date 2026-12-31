@@ -19,6 +19,10 @@ import type {
 import type { GitSummary } from '../../server/gitService';
 import { api, type PendingApprovalInfo } from '../lib/api';
 import { applyThemeToDocument } from '../lib/themes';
+import { isPhone } from '../lib/phone';
+
+export const SETTINGS_TABS = ['Proveedores y Modelos', 'Móvil', 'Permisos', 'Apariencia', 'General'] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export type SideTabType =
   | 'review'
@@ -56,6 +60,7 @@ interface AppState {
   sidePanelOpen: boolean;
   sidePanelWidth: number;
   settingsOpen: boolean;
+  settingsTab: SettingsTab;
   commandPaletteOpen: boolean;
   searchQuery: string;
   quotedText: string;
@@ -125,6 +130,8 @@ interface AppState {
   activeTabId: string | null;
 
   bootstrap: () => Promise<void>;
+  /** Catches up with whatever happened while the connection was down. */
+  resync: () => Promise<void>;
   refreshOmlx: () => Promise<void>;
   checkUpdates: () => Promise<void>;
   refreshGit: (projectId?: string) => Promise<void>;
@@ -136,7 +143,7 @@ interface AppState {
   toggleOverview: () => void;
   toggleSidePanel: () => void;
   setSidePanelWidth: (w: number) => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSearchQuery: (q: string) => void;
   setQuotedText: (q: string) => void;
@@ -151,25 +158,30 @@ interface AppState {
   updateConversationMeta: (id: string, patch: Partial<Conversation>) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
 
-  openTab: (tab: SidePanelTab) => void;
+  /** `unasked`: opened by the agent, not by the person. */
+  openTab: (tab: SidePanelTab, unasked?: boolean) => void;
   closeTab: (id: string) => void;
   setActiveTab: (id: string) => void;
   updateTabMeta: (id: string, patch: Partial<SidePanelTab>) => void;
   openNewTerminalTab: () => Promise<void>;
-  openBrowserUrl: (url: string, title?: string) => void;
-  openLiveBrowserTab: () => void;
+  openBrowserUrl: (url: string, title?: string, unasked?: boolean) => void;
+  openLiveBrowserTab: (unasked?: boolean) => void;
 
   handleServerEvent: (ev: ServerEvent) => void;
 }
 
+/** On a phone the panels cover the whole screen, so going somewhere closes them. */
+const uncover = () => (isPhone() ? { sidebarOpen: false, overviewOpen: false, sidePanelOpen: false } : {});
+
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   mainView: 'chat',
-  sidebarOpen: true,
-  overviewOpen: true,
+  sidebarOpen: !isPhone(),
+  overviewOpen: !isPhone(),
   sidePanelOpen: false,
   sidePanelWidth: 520,
   settingsOpen: false,
+  settingsTab: SETTINGS_TABS[0],
   commandPaletteOpen: false,
   searchQuery: '',
   quotedText: '',
@@ -261,6 +273,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  resync: async () => {
+    const id = get().activeConversationId;
+    const [conversations, pendingApprovals, conv, subagents, tasks] = await Promise.all([
+      api.listConversations(),
+      api.listApprovals(),
+      id ? api.getConversation(id).catch(() => null) : null,
+      id ? api.listSubagents(id).catch(() => []) : [],
+      id ? api.listTasks(id).catch(() => []) : [],
+    ]);
+    set((s) => ({
+      conversations: conversations.map((c) => (conv && c.id === conv.id ? conv : c)),
+      pendingApprovals,
+      ...(s.activeConversationId === id ? { subagents, tasks } : {}),
+    }));
+  },
+
   refreshOmlx: async () => {
     try {
       const omlx = await api.getOmlxStatus();
@@ -314,12 +342,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {}
   },
 
-  setMainView: (mainView) => set({ mainView }),
+  setMainView: (mainView) => set({ mainView, ...uncover() }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   toggleOverview: () => set((s) => ({ overviewOpen: !s.overviewOpen })),
   toggleSidePanel: () => set((s) => ({ sidePanelOpen: !s.sidePanelOpen })),
   setSidePanelWidth: (sidePanelWidth) => set({ sidePanelWidth: Math.max(360, Math.min(960, sidePanelWidth)) }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen, tab) => set((s) => ({ settingsOpen, settingsTab: tab || s.settingsTab })),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setQuotedText: (quotedText) => set({ quotedText }),
@@ -340,7 +368,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   selectConversation: async (id) => {
     if (!id) {
-      set({ activeConversationId: null, mainView: 'chat', subagents: [], tasks: [], swarmState: null });
+      set({ activeConversationId: null, mainView: 'chat', subagents: [], tasks: [], swarmState: null, ...uncover() });
       return;
     }
     const conv = await api.getConversation(id);
@@ -353,6 +381,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeConversationId: id,
       activeProjectId: conv.projectId || s.activeProjectId,
       mainView: 'chat',
+      ...uncover(),
       conversations: s.conversations.some((c) => c.id === id)
         ? s.conversations.map((c) => (c.id === id ? conv : c))
         : [conv, ...s.conversations],
@@ -376,6 +405,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       conversations: [conv, ...s.conversations.filter((c) => c.id !== conv.id)],
       activeConversationId: conv.id,
       mainView: 'chat',
+      ...uncover(),
       subagents: [],
       tasks: [],
     }));
@@ -388,6 +418,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       conversations: [forked, ...s.conversations],
       activeConversationId: forked.id,
       mainView: 'chat',
+      ...uncover(),
     }));
   },
 
@@ -415,11 +446,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  openTab: (tab) => {
+  openTab: (tab, unasked) => {
     set((s) => {
       const exists = s.tabs.find((t) => t.id === tab.id);
       const nextTabs = exists ? s.tabs.map((t) => (t.id === tab.id ? tab : t)) : [...s.tabs, tab];
-      return { tabs: nextTabs, activeTabId: tab.id, sidePanelOpen: true };
+      // On a phone a tab covers the chat, so one the person did not ask for only waits in the panel.
+      if (unasked && isPhone()) return { tabs: nextTabs, activeTabId: tab.id };
+      return { tabs: nextTabs, activeTabId: tab.id, ...uncover(), sidePanelOpen: true };
     });
   },
 
@@ -457,20 +490,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  openBrowserUrl: (url, title) => {
+  openBrowserUrl: (url, title, unasked) => {
     const id = `browser:${url}`;
     get().openTab({
       id,
       type: 'browser',
       title: title || url.replace(/^https?:\/\//, '').slice(0, 28),
       url,
-    });
+    }, unasked);
   },
 
-  openLiveBrowserTab: () => {
+  openLiveBrowserTab: (unasked) => {
     const existing = get().tabs.find((t) => t.type === 'browser');
     if (existing) {
-      set({ activeTabId: existing.id, sidePanelOpen: true });
+      get().openTab(existing, unasked);
       return;
     }
     get().openTab({
@@ -478,7 +511,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       type: 'browser',
       title: 'Google',
       url: 'https://www.google.com',
-    });
+    }, unasked);
   },
 
   handleServerEvent: (ev) => {
@@ -578,7 +611,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             type: 'artifact',
             title: art.title,
             artifact: art,
-          });
+          }, true);
         }
         break;
       }
@@ -646,9 +679,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       case 'notification': {
         const p = ev.payload as { action?: string; url?: string; title?: string; text?: string };
         if (p?.action === 'open_live_browser') {
-          get().openLiveBrowserTab();
+          get().openLiveBrowserTab(true);
         } else if (p?.action === 'open_browser' && p.url && ev.conversationId === get().activeConversationId) {
-          get().openBrowserUrl(p.url, p.title);
+          get().openBrowserUrl(p.url, p.title, true);
         } else if (p?.action === 'turn_done') {
           const st = get().settings;
           if (st?.soundEffectsEnabled) {

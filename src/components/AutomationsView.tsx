@@ -22,11 +22,11 @@ export function AutomationsView() {
   };
 
   return (
-    <div className="agy-scroll h-full overflow-y-auto px-8 py-8">
+    <div className="agy-scroll h-full overflow-y-auto px-8 py-8 phone:px-4 phone:py-5">
       <div className="mx-auto max-w-[820px]">
-        <div className="mb-6 flex items-center justify-between">
+        <div className="mb-6 flex items-center justify-between phone:gap-3">
           <div><h1 className="text-xl font-semibold">Tareas programadas</h1><p className="text-[13px] text-[var(--muted-foreground)]">Ejecuciones recurrentes del agente con cron. Las nuevas se crean desactivadas.</p></div>
-          <button type="button" onClick={() => setCreating(!creating)} className="flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-[13px] font-medium text-[var(--primary-foreground)]"><Plus size={14} /> Nueva</button>
+          <button type="button" onClick={() => setCreating(!creating)} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-[13px] font-medium text-[var(--primary-foreground)]"><Plus size={14} /> Nueva</button>
         </div>
 
         {creating && (
@@ -45,8 +45,8 @@ export function AutomationsView() {
         <div className="space-y-3">
           {automations.map((a) => (
             <div key={a.id} className="rounded-2xl border border-[var(--card-border)] bg-[var(--card)] p-4">
-              <div className="flex items-center gap-3">
-                <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-3 phone:flex-wrap phone:gap-2">
+                <div className="min-w-0 flex-1 phone:basis-full">
                   <div className="font-medium">{a.displayName}</div>
                   <div className="font-mono text-xs text-[var(--muted-foreground)]">{a.cron} · {a.timezone}{a.enabled && a.nextRunAt ? ` · próxima: ${new Date(a.nextRunAt).toLocaleString()}` : ''}</div>
                 </div>

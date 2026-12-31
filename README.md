@@ -17,7 +17,7 @@ Agente de IA para macOS que trabaja con tus archivos, tu terminal y tu navegador
 
 Si prefieres no saltarte ese aviso, compílala tú mismo desde el código.
 
-Solo tendrás que instalarla una vez: después **se actualiza sola**. Descarga las novedades en segundo plano y las aplica al volver a abrirla, o al momento si pulsas **Reiniciar y actualizar**. Conserva tus claves, chats y ajustes. Puedes desactivarlo en **Ajustes → Voz y Red**. Si alguna versión necesita un instalador nuevo, la app te avisará con un botón de descarga.
+Solo tendrás que instalarla una vez: después **se actualiza sola**. Descarga las novedades en segundo plano y las aplica al volver a abrirla, o al momento si pulsas **Reiniciar y actualizar**. Conserva tus claves, chats y ajustes. Puedes desactivarlo en **Ajustes → General**. Si alguna versión necesita un instalador nuevo, la app te avisará con un botón de descarga.
 
 ## Conectar tus modelos
 
@@ -36,6 +36,10 @@ Abre **Ajustes → Proveedores y Modelos**, rellena lo que uses y pulsa **Guarda
 El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 
 **APIs en la nube (opcional).** Anthropic, Google Gemini, OpenAI, OpenRouter u otra API compatible con OpenAI. La app carga la lista de modelos disponible en tu cuenta. El uso lo factura cada proveedor.
+
+## Usarla desde el móvil
+
+Funciona también fuera de casa. En el Mac, pulsa **Usar en el móvil** y sigue los pasos: instalar [Tailscale](https://tailscale.com/download) en el Mac y en el móvil con la misma cuenta, y escanear un código QR. Tailscale tiene un plan gratuito para uso personal. El Mac tiene que estar encendido, con internet y con Thyratron abierto.
 
 ## Qué puede hacer
 
@@ -66,7 +70,7 @@ Puedes crear las tuyas en **Plugins y personalización** o pidiéndoselo al agen
 - **Full Access** quita el sandbox y las aprobaciones. Úsalo solo si confías en la tarea.
 - **Proyectos ajenos.** Un proyecto puede incluir `.agents/hooks.json`, con comandos que se ejecutan al usar el agente. Revísalo antes de abrir código que no conozcas.
 - **Actualizaciones.** La app consulta este repositorio en GitHub y solo instala versiones con la firma digital del autor. Si una no arranca, vuelve a la anterior.
-- **Acceso remoto.** Está desactivado. Si lo activas, quien tenga el enlace privado controla tu Mac, y la conexión no va cifrada: úsalo solo en redes de confianza.
+- **Uso desde el móvil.** Está desactivado. Al conectarlo, la app escucha en tu red de Tailscale, que va cifrada, y cada móvil recibe su propia llave, que puedes quitar en **Ajustes → Móvil**. Un móvil conectado puede hacer lo mismo que tú en la app: conecta solo los tuyos. El acceso por Wi-Fi sin Tailscale no va cifrado: úsalo solo en redes de confianza.
 
 ## Desarrollo
 

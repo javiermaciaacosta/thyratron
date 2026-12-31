@@ -17,6 +17,7 @@ import type {
   ToolCallRecord,
 } from '../../server/types';
 import type { FileTreeNode, GitSummary } from '../../server/gitService';
+import { isPhone } from './phone';
 
 export interface PendingApprovalInfo {
   conversationId: string;
@@ -243,30 +244,50 @@ export function openInstaller(url: string) {
   else window.open(url, '_blank', 'noopener');
 }
 
-export function connectEventSocket(onEvent: (ev: ServerEvent) => void): () => void {
+export function connectEventSocket(onEvent: (ev: ServerEvent) => void, onReconnect: () => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
+  let connectedBefore = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const connect = () => {
     if (closed) return;
+    if (timer) clearTimeout(timer);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws/events`);
+    const socket = new WebSocket(`${proto}//${window.location.host}/ws/events`);
+    ws = socket;
+    ws.onopen = () => {
+      if (connectedBefore) onReconnect();
+      connectedBefore = true;
+    };
     ws.onmessage = (e) => {
       try {
         onEvent(JSON.parse(e.data) as ServerEvent);
       } catch {}
     };
     ws.onclose = () => {
-      if (!closed) {
+      if (!closed && ws === socket) {
         timer = setTimeout(connect, 1800);
       }
     };
   };
 
+  // A phone cuts the connection when it locks, often without saying so: start afresh on return.
+  let hiddenAt = 0;
+  const onVisibility = () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (isPhone() && Date.now() - hiddenAt > 3000) {
+      const old = ws;
+      connect();
+      old?.close();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
   connect();
   return () => {
     closed = true;
+    document.removeEventListener('visibilitychange', onVisibility);
     if (timer) clearTimeout(timer);
     ws?.close();
   };

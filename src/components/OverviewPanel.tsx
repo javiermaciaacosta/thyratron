@@ -16,6 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { PhoneBar, TapOutside } from './PhoneBar';
 import { useAppStore } from '../store/useAppStore';
 
 function Section({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
@@ -50,6 +51,7 @@ export function OverviewPanel() {
     openNewTerminalTab,
     updateSettings,
     setMainView,
+    toggleOverview,
   } = useAppStore();
   const conv = conversations.find((c) => c.id === activeConversationId);
   const [custom, setCustom] = useState(false);
@@ -69,9 +71,11 @@ export function OverviewPanel() {
   );
 
   return (
-    <aside className="agy-scroll relative h-full w-[264px] shrink-0 overflow-y-auto border-l border-[var(--border)] bg-[var(--sidebar)] p-3">
+    <aside className="flex h-full w-[264px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--sidebar)] phone:absolute phone:inset-0 phone:z-40 phone:w-full phone:border-0 phone:safe-area">
+      <PhoneBar title="Overview" onBack={toggleOverview} />
+      <div className="agy-scroll relative min-h-0 flex-1 overflow-y-auto p-3">
       <div className="mb-2 flex items-center justify-between px-1">
-        <span className="text-xs font-semibold">Overview</span>
+        <span className="text-xs font-semibold phone:invisible">Overview</span>
         {!isKnowledge && (
           <div className="relative">
             <button
@@ -82,6 +86,7 @@ export function OverviewPanel() {
             >
               <Settings2 size={13} />
             </button>
+            {custom && <TapOutside onTap={() => setCustom(false)} />}
             {custom && (
               <div
                 className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-[var(--card-border)] bg-[var(--card)] py-1 shadow-xl"
@@ -224,7 +229,7 @@ export function OverviewPanel() {
                 <button
                   type="button"
                   aria-label="Cancelar tarea"
-                  className="mr-1 hidden rounded p-1 hover:bg-[var(--muted)] group-hover:block"
+                  className="mr-1 hidden rounded p-1 hover:bg-[var(--muted)] group-hover:block touch:block touch:p-2"
                   onClick={() => api.killTask(t.id)}
                 >
                   <Square size={11} />
@@ -306,6 +311,7 @@ export function OverviewPanel() {
           ))}
         </Section>
       )}
+      </div>
     </aside>
   );
 }

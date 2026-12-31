@@ -12,6 +12,7 @@ import {
   Puzzle,
   Search,
   Settings,
+  Smartphone,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import type { Conversation } from '../../server/types';
 import { api } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
 import { Dialog } from './Dialog';
+import { PhoneBar, TapOutside } from './PhoneBar';
 
 function groupByDate(list: Conversation[]) {
   const pinned: Conversation[] = [];
@@ -122,8 +124,11 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)]">
-      <div className="app-drag-region flex h-11 items-center justify-end gap-1 px-3 pl-20">
+    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] phone:absolute phone:inset-0 phone:z-40 phone:w-full phone:overflow-y-auto phone:border-0 phone:safe-area">
+      <div className="sticky top-0 z-30 shrink-0">
+        <PhoneBar title="Thyratron" onBack={() => setSidebarOpen(false)} />
+      </div>
+      <div className="app-drag-region flex h-11 items-center phone:hidden justify-end gap-1 px-3 pl-20">
         <button
           type="button"
           title="Paleta de comandos (⌘K)"
@@ -146,15 +151,15 @@ export function Sidebar() {
         <button
           type="button"
           onClick={() => void createNewConversation()}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium hover:bg-[var(--muted)]"
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] phone:py-3 phone:text-[15px] font-medium hover:bg-[var(--muted)]"
         >
           <MessageSquarePlus size={15} /> Nueva conversación
-          <span className="ml-auto font-mono text-[10px] text-[var(--muted-foreground)]">⌘N</span>
+          <span className="ml-auto font-mono text-[10px] text-[var(--muted-foreground)] phone:hidden">⌘N</span>
         </button>
         <button
           type="button"
           onClick={() => setMainView('automations')}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] hover:bg-[var(--muted)] ${
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] phone:py-3 phone:text-[15px] hover:bg-[var(--muted)] ${
             mainView === 'automations' ? 'bg-[var(--muted)]' : ''
           }`}
         >
@@ -163,11 +168,18 @@ export function Sidebar() {
         <button
           type="button"
           onClick={() => setMainView('plugins')}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] hover:bg-[var(--muted)] ${
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] phone:py-3 phone:text-[15px] hover:bg-[var(--muted)] ${
             mainView === 'plugins' ? 'bg-[var(--muted)]' : ''
           }`}
         >
           <Puzzle size={15} /> Plugins y personalización
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true, 'Móvil')}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] hover:bg-[var(--muted)] phone:hidden"
+        >
+          <Smartphone size={15} /> Usar en el móvil
         </button>
       </div>
 
@@ -178,19 +190,19 @@ export function Sidebar() {
           title="Añadir carpeta de proyecto"
           aria-label="Añadir proyecto"
           onClick={() => void onAddProject()}
-          className="rounded p-0.5 hover:bg-[var(--muted)]"
+          className="rounded p-0.5 hover:bg-[var(--muted)] phone:p-3"
         >
           <FolderPlus size={13} />
         </button>
       </div>
-      <div className="agy-scroll max-h-[144px] overflow-y-auto px-2 py-1">
+      <div className="agy-scroll max-h-[144px] shrink-0 overflow-y-auto px-2 py-1">
         {projects.map((p) => (
           <button
             key={p.id}
             type="button"
             title={p.path}
             onClick={() => void selectProject(p.id)}
-            className={`flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-[var(--muted)] ${
+            className={`flex w-full items-center gap-2 truncate rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-[var(--muted)] phone:py-2.5 phone:text-[15px] ${
               p.id === activeProjectId ? 'bg-[var(--muted)] font-medium' : 'text-[var(--muted-foreground)]'
             }`}
           >
@@ -201,19 +213,19 @@ export function Sidebar() {
 
       <div className="mx-3 mt-2 flex items-center gap-1.5">
         <div className="relative min-w-0 flex-1">
-          <Search size={13} className="absolute left-2.5 top-2 text-[var(--placeholder)]" />
+          <Search size={13} className="absolute left-2.5 top-2 phone:top-3 text-[var(--placeholder)]" />
           <input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar hilos…"
-            className="w-full rounded-lg border border-[var(--border)] bg-transparent py-1 pl-8 pr-2 text-xs outline-none focus:border-[var(--primary)]"
+            className="w-full rounded-lg border border-[var(--border)] bg-transparent py-1 pl-8 pr-2 text-xs phone:py-2 outline-none focus:border-[var(--primary)]"
           />
         </div>
         <button
           type="button"
           title={showArchived ? 'Ver activas' : 'Ver archivadas'}
           onClick={() => setShowArchived(!showArchived)}
-          className={`rounded-lg border p-1.5 text-xs ${
+          className={`rounded-lg border p-1.5 text-xs phone:p-3 ${
             showArchived ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-[var(--border)] text-[var(--muted-foreground)] hover:bg-[var(--muted)]'
           }`}
         >
@@ -221,7 +233,7 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div className="agy-scroll mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div className="agy-scroll mt-2 min-h-0 flex-1 phone:min-h-72 phone:shrink-0 overflow-y-auto px-2 pb-2">
         {groups.map((g) => (
           <div key={g.label} className="mb-2">
             <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
@@ -232,7 +244,7 @@ export function Sidebar() {
                 <button
                   type="button"
                   onClick={() => void selectConversation(c.id)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-[var(--muted)] ${
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-[var(--muted)] phone:py-3 phone:pr-12 phone:text-[15px] ${
                     c.id === activeConversationId && mainView === 'chat' ? 'bg-[var(--muted)]' : ''
                   }`}
                 >
@@ -251,10 +263,11 @@ export function Sidebar() {
                   type="button"
                   aria-label="Opciones"
                   onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}
-                  className="absolute right-1.5 top-1 hidden rounded px-1 text-[var(--muted-foreground)] hover:bg-[var(--card)] group-hover:block"
+                  className="absolute right-1.5 top-1 hidden rounded px-1 text-[var(--muted-foreground)] hover:bg-[var(--card)] group-hover:block touch:block phone:right-0 phone:top-0 phone:h-full phone:px-4 phone:text-lg"
                 >
                   ⋯
                 </button>
+                {menuFor === c.id && <TapOutside onTap={() => setMenuFor(null)} />}
                 {menuFor === c.id && (
                   <div
                     className="absolute right-1 top-8 z-20 w-40 overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] py-1 text-[13px] shadow-xl"
@@ -262,7 +275,7 @@ export function Sidebar() {
                   >
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)] phone:py-3"
                       onClick={() => {
                         void updateConversationMeta(c.id, { pinned: !c.pinned });
                         setMenuFor(null);
@@ -272,7 +285,7 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)] phone:py-3"
                       onClick={() => {
                         void updateConversationMeta(c.id, { starred: !c.starred });
                         setMenuFor(null);
@@ -282,7 +295,7 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)] phone:py-3"
                       onClick={() => {
                         const t = window.prompt('Nuevo título', c.title);
                         if (t) void updateConversationMeta(c.id, { title: t });
@@ -293,7 +306,7 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)] phone:py-3"
                       onClick={() => {
                         void useAppStore.getState().forkConversation(c.id);
                         setMenuFor(null);
@@ -303,7 +316,7 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 hover:bg-[var(--muted)] phone:py-3"
                       onClick={() => {
                         void updateConversationMeta(c.id, { archived: !c.archived });
                         setMenuFor(null);
@@ -313,7 +326,7 @@ export function Sidebar() {
                     </button>
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-[var(--error)] hover:bg-[var(--muted)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 phone:py-3 text-[var(--error)] hover:bg-[var(--muted)]"
                       onClick={() => {
                         void deleteConversation(c.id);
                         setMenuFor(null);
@@ -350,7 +363,7 @@ export function Sidebar() {
           aria-label="Ajustes"
           title="Ajustes (⌘,)"
           onClick={() => setSettingsOpen(true)}
-          className="shrink-0 rounded-md p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+          className="shrink-0 rounded-md p-1.5 phone:p-3 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
         >
           <Settings size={15} />
         </button>

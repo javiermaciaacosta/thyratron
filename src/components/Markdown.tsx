@@ -18,6 +18,7 @@ import 'prismjs/components/prism-rust';
 import 'prismjs/components/prism-sql';
 import { Check, Copy } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { copyText } from '../lib/phone';
 
 function Mermaid({ code }: { code: string }) {
   const id = useId().replace(/:/g, '');
@@ -54,9 +55,9 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       <button
         type="button"
         aria-label="Copiar código"
-        className="absolute right-2 top-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-1 text-[var(--muted-foreground)] opacity-0 transition group-hover:opacity-100"
+        className="absolute right-2 top-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-1 text-[var(--muted-foreground)] opacity-0 transition group-hover:opacity-100 touch:opacity-100"
         onClick={() => {
-          void navigator.clipboard.writeText(code);
+          void copyText(code);
           setCopied(true);
           setTimeout(() => setCopied(false), 1200);
         }}

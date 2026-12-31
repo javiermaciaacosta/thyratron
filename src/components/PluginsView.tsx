@@ -74,20 +74,20 @@ export function PluginsView() {
   };
 
   return (
-    <div className="agy-scroll h-full overflow-y-auto px-8 py-8">
+    <div className="agy-scroll h-full overflow-y-auto px-8 py-8 phone:px-4 phone:py-5">
       <div className="mx-auto max-w-[900px]">
         <h1 className="mb-1 text-xl font-semibold">Plugins y personalización</h1>
         <p className="mb-5 text-[13px] text-[var(--muted-foreground)]">
           Skills, reglas, servidores MCP, hooks y temas con wallpapers. Compatible con <code>.agents/</code>,{' '}
           <code>SKILL.md</code>, <code>mcp_config.json</code> y <code>hooks.json</code>.
         </p>
-        <div className="mb-5 flex gap-1 border-b border-[var(--border)]">
+        <div className="agy-scroll mb-5 flex gap-1 border-b border-[var(--border)] phone:overflow-x-auto">
           {TABS.map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`px-4 py-2 text-[13px] ${
+              className={`shrink-0 px-4 py-2 text-[13px] phone:py-3 ${
                 t === tab ? 'border-b-2 border-[var(--primary)] font-medium' : 'text-[var(--muted-foreground)]'
               }`}
             >
@@ -291,7 +291,7 @@ export function PluginsView() {
                   <option value="light">Modo Claro</option>
                 </select>
               </div>
-              <div className="grid grid-cols-4 gap-2 text-xs">
+              <div className="grid grid-cols-4 gap-2 text-xs phone:grid-cols-2">
                 <label className="flex items-center gap-2">
                   <input type="color" value={f.bg} onChange={(e) => up('bg', e.target.value)} /> Fondo
                 </label>

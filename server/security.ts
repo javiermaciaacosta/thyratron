@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import { authTokenFile } from './paths.ts';
+import type { PhoneAccess } from './phoneAccess.ts';
 import type { AppSettings } from './types.ts';
 
 const DEV_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173'];
@@ -13,6 +14,11 @@ function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash('sha256').update(a).digest();
   const hb = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(ha, hb);
+}
+
+const PAGE_STYLE = 'font-family:system-ui;max-width:32rem;margin:15vh auto;padding:0 1.25rem;line-height:1.5';
+function page(title: string, body: string): string {
+  return `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title}</title><body style="${PAGE_STYLE}"><h1>${title}</h1>${body}</body></html>`;
 }
 
 function readCookie(req: IncomingMessage, name: string): string {
@@ -30,6 +36,12 @@ export function lanAddresses(): string[] {
     .map((e) => e.address);
 }
 
+/** 100.64.0.0/10, the range Tailscale gives to devices. */
+export function isTailscaleAddress(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 100 && b >= 64 && b < 128;
+}
+
 /** Short-lived tokens that can only call the workflow endpoint (handed to Python workflow scripts). */
 const workflowTokens = new Set<string>();
 export function issueWorkflowToken(): string {
@@ -45,17 +57,21 @@ export function revokeWorkflowToken(token: string): void {
  * Guards the local server, which can run shell commands and holds API keys:
  *  - Host must be ours (blocks DNS rebinding).
  *  - Origin, when present, must be ours (blocks other websites).
- *  - Every request needs the per-launch token, as an HttpOnly SameSite=Strict cookie or a Bearer header.
+ *  - Every request needs the per-launch token, as an HttpOnly SameSite=Strict cookie or a Bearer header,
+ *    or the key of a paired phone, as the same kind of cookie.
  */
 export class ServerSecurity {
   public readonly token = crypto.randomBytes(32).toString('hex');
   private readonly cookieName: string;
+  private readonly phoneCookie: string;
 
   constructor(
     private readonly port: number,
     private readonly remoteAccess: boolean,
     private readonly dev: boolean,
+    private readonly phone: PhoneAccess,
   ) {
+    this.phoneCookie = `agy_phone_${port}`;
     this.cookieName = `agy_session_${port}`;
   }
 
@@ -73,7 +89,8 @@ export class ServerSecurity {
 
   private allowedHosts(): string[] {
     const names = ['127.0.0.1', 'localhost', ...(this.remoteAccess ? lanAddresses() : [])];
-    return names.map((n) => `${n}:${this.port}`);
+    const phoneHost = this.phone.host();
+    return [...names.map((n) => `${n}:${this.port}`), ...(phoneHost ? [phoneHost] : [])];
   }
 
   private isTrustedSource(req: IncomingMessage): boolean {
@@ -84,14 +101,20 @@ export class ServerSecurity {
     return hosts.some((h) => origin === `http://${h}`) || (this.dev && DEV_ORIGINS.includes(origin));
   }
 
-  private hasSession(req: IncomingMessage): boolean {
+  /** Id of the paired phone making the request, if any. */
+  public phoneOf(req: IncomingMessage): string | null {
+    return this.phone.deviceFor(readCookie(req, this.phoneCookie));
+  }
+
+  /** The app on the Mac itself, as opposed to a paired phone. */
+  public hasSession(req: IncomingMessage): boolean {
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1] || '';
     return safeEqual(bearer || readCookie(req, this.cookieName), this.token);
   }
 
   public allowUpgrade(req: IncomingMessage): boolean {
     // Browsers always send Origin on WebSocket handshakes.
-    return req.headers.origin !== undefined && this.isTrustedSource(req) && this.hasSession(req);
+    return req.headers.origin !== undefined && this.isTrustedSource(req) && (this.hasSession(req) || this.phoneOf(req) !== null);
   }
 
   public middleware = (req: Request, res: Response, next: NextFunction): void => {
@@ -114,7 +137,9 @@ export class ServerSecurity {
       }
     }
 
-    if (this.hasSession(req)) return next();
+    if (req.path === '/pair') return this.pairPage(req, res);
+
+    if (this.hasSession(req) || this.phoneOf(req)) return next();
 
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
     if (bearer && workflowTokens.has(bearer) && req.method === 'POST' && req.path === '/api/workflows/agent-turn') {
@@ -129,9 +154,43 @@ export class ServerSecurity {
       .status(401)
       .type('html')
       .send(
-        '<!doctype html><html lang="es"><meta charset="utf-8"><title>Acceso necesario</title><body style="font-family:system-ui;max-width:32rem;margin:15vh auto;padding:0 1rem"><h1>Acceso necesario</h1><p>Abre el enlace de acceso que muestra la app en Ajustes → Voz y Red, o el que imprime el servidor en la terminal. El enlace cambia cada vez que se reinicia.</p></body></html>',
+        page(
+          'Conecta este dispositivo',
+          '<p>En tu Mac, abre Thyratron, entra en <b>Ajustes → Móvil</b>, pulsa <b>Conectar un móvil</b> y escanea el código con la cámara.</p>',
+        ),
       );
   };
+
+  /** Opening the link only shows a button, so that link previews cannot use up the code. */
+  private pairPage(req: Request, res: Response): void {
+    const code = typeof req.query.code === 'string' && /^[\w-]{43}$/.test(req.query.code) ? req.query.code : '';
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'POST') {
+      const key = code && this.phone.pair(code, req.headers['user-agent'] || '', readCookie(req, this.phoneCookie));
+      if (key) {
+        res.cookie(this.phoneCookie, key, { httpOnly: true, sameSite: 'strict', path: '/', maxAge: 400 * 86_400_000 });
+        res.redirect(303, '/');
+        return;
+      }
+    }
+    if (!code || !this.phone.pairingValid(code)) {
+      res
+        .status(410)
+        .type('html')
+        .send(page('Este código ya no vale', '<p>Cada código sirve una sola vez y caduca a los 10 minutos. Pide otro en tu Mac: <b>Ajustes → Móvil</b>.</p>'));
+      return;
+    }
+    // With no-referrer the browser would send "Origin: null" and the form would be refused.
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res
+      .type('html')
+      .send(
+        page(
+          'Conectar con tu Mac',
+          `<p>Desde este dispositivo podrás usar Thyratron y todo lo que hace en tu Mac. Conéctalo solo si es tuyo.</p><form method="post" action="/pair?code=${code}"><button style="font:inherit;font-weight:600;width:100%;padding:.9rem;border:0;border-radius:.8rem;background:#2563eb;color:#fff">Conectar este dispositivo</button></form>`,
+        ),
+      );
+  }
 }
 
 // ================= API keys never leave the server in full =================

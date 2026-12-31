@@ -14,6 +14,7 @@ import {
 import type { Attachment, Conversation, ExecutionPolicy, MentionRef } from '../../server/types';
 import { api } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
+import { isPhone } from '../lib/phone';
 
 const SLASH_COMMANDS = [
   { cmd: '/plan', desc: 'Planificar antes de actuar (crea un Implementation Plan)' },
@@ -200,7 +201,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
     if (!files) return;
     const out: Attachment[] = [];
     for (const f of Array.from(files)) {
-      const att: Attachment = { id: crypto.randomUUID(), name: f.name, mimeType: f.type || 'text/plain', size: f.size };
+      const att: Attachment = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, name: f.name, mimeType: f.type || 'text/plain', size: f.size };
       if (f.size > MAX_ATTACHMENT) {
         window.alert(`${f.name} supera los 15 MB. Guárdalo en la carpeta del proyecto y menciónalo con @.`);
         continue;
@@ -269,7 +270,8 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // On a phone, Enter starts a new line and the button sends.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isPhone()) {
       e.preventDefault();
       void send();
     }
@@ -283,7 +285,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
   const activePolicy = settings?.executionPolicy || 'auto';
 
   return (
-    <div ref={boxRef} className={floating ? 'mx-auto w-full max-w-[760px] px-4' : 'mx-auto w-full max-w-[760px] px-4 pb-4'}>
+    <div ref={boxRef} className={floating ? 'mx-auto w-full max-w-[760px] px-4 phone:px-2' : 'mx-auto w-full max-w-[760px] px-4 pb-4 phone:px-2 phone:pb-2'}>
       <div
         className="relative rounded-2xl border border-[var(--card-border)] bg-[var(--card)] shadow-lg"
         onDragOver={(e) => e.preventDefault()}
@@ -324,7 +326,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                       e.preventDefault();
                       pickMention(m);
                     }}
-                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] ${
+                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] phone:py-3 phone:text-[15px] ${
                       i === sel ? 'bg-[var(--muted)]' : ''
                     }`}
                   >
@@ -370,7 +372,9 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
           }}
           onKeyDown={onKeyDown}
           placeholder={
-            conv
+            isPhone()
+              ? 'Escribe un mensaje…'
+              : conv
               ? 'Pregunta, usa @ para contexto o / para comandos…'
               : '¿Qué quieres construir hoy? Usa @ para contexto o / para comandos'
           }
@@ -393,7 +397,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
             title="Adjuntar archivos o imágenes"
             aria-label="Adjuntar archivos"
             onClick={() => fileRef.current?.click()}
-            className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+            className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] phone:p-2.5"
           >
             <Paperclip size={15} />
           </button>
@@ -405,7 +409,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
               setText((t) => t + '@');
               taRef.current?.focus();
             }}
-            className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+            className="rounded-lg p-1.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] phone:hidden"
           >
             <AtSign size={15} />
           </button>
@@ -414,23 +418,23 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
             title={listening ? 'Detener dictado de voz' : 'Modo Voz (dictar)'}
             aria-label="Modo Voz"
             onClick={toggleVoice}
-            className={`rounded-lg p-1.5 ${
+            className={`rounded-lg p-1.5 phone:hidden ${
               listening ? 'animate-pulse bg-[var(--error)]/15 text-[var(--error)]' : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)]'
             }`}
           >
             {listening ? <MicOff size={15} /> : <Mic size={15} />}
           </button>
 
-          <div className="relative">
+          <div className="relative phone:static">
             <button
               type="button"
               onClick={() => setMenu(menu === 'mode' ? null : 'mode')}
-              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs phone:whitespace-nowrap phone:px-1.5 phone:py-2.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
             >
               {MODES.find((m) => m.id === mode)?.label} <ChevronDown size={12} />
             </button>
             {menu === 'mode' && (
-              <div className="absolute bottom-full left-0 z-30 mb-1 w-40 overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
+              <div className="absolute bottom-full left-0 z-30 mb-1 w-40 phone:w-full overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
                 {MODES.map((m) => (
                   <button
                     key={m.id}
@@ -439,7 +443,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                       setMode(m.id);
                       setMenu(null);
                     }}
-                    className={`block w-full px-3 py-2 text-left text-[13px] hover:bg-[var(--muted)] ${
+                    className={`block w-full px-3 py-2 text-left text-[13px] phone:py-3 phone:text-[15px] hover:bg-[var(--muted)] ${
                       m.id === mode ? 'text-[var(--primary)]' : ''
                     }`}
                   >
@@ -450,17 +454,17 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
             )}
           </div>
 
-          <div className="relative">
+          <div className="relative phone:static">
             <button
               type="button"
               title="Política de permisos"
               onClick={() => setMenu(menu === 'policy' ? null : 'policy')}
-              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs phone:whitespace-nowrap phone:px-1.5 phone:py-2.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
             >
               <Shield size={12} /> {POLICIES.find((p) => p.id === activePolicy)?.label}
             </button>
             {menu === 'policy' && (
-              <div className="absolute bottom-full left-0 z-30 mb-1 w-44 overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
+              <div className="absolute bottom-full left-0 z-30 mb-1 w-44 phone:w-full overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
                 {POLICIES.map((p) => (
                   <button
                     key={p.id}
@@ -469,7 +473,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                       void updateSettings({ executionPolicy: p.id });
                       setMenu(null);
                     }}
-                    className={`block w-full px-3 py-2 text-left text-[13px] hover:bg-[var(--muted)] ${
+                    className={`block w-full px-3 py-2 text-left text-[13px] phone:py-3 phone:text-[15px] hover:bg-[var(--muted)] ${
                       p.id === activePolicy ? 'text-[var(--primary)]' : ''
                     }`}
                   >
@@ -480,19 +484,19 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
             )}
           </div>
 
-          <div className="relative ml-auto">
+          <div className="relative ml-auto phone:static phone:min-w-0">
             <button
               type="button"
               onClick={() => setMenu(menu === 'model' ? null : 'model')}
-              className="flex max-w-[260px] items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--muted)]"
+              className="flex max-w-[260px] items-center gap-1.5 rounded-lg px-2 py-1.5 phone:max-w-full phone:px-1.5 phone:py-2.5 text-xs hover:bg-[var(--muted)]"
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${omlxOnline ? 'bg-[var(--success)]' : 'bg-[var(--error)]'}`} />
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${omlxOnline ? 'bg-[var(--success)]' : 'bg-[var(--error)]'}`} />
               <span className="truncate">{model || 'Configurar oMLX'}</span>
-              <span className="text-[var(--muted-foreground)]">· {EFFORT_LABEL[effort]}</span>
+              <span className="text-[var(--muted-foreground)] phone:hidden">· {EFFORT_LABEL[effort]}</span>
               <ChevronDown size={12} />
             </button>
             {menu === 'model' && (
-              <div className="absolute bottom-full right-0 z-30 mb-1 w-[310px] overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
+              <div className="absolute bottom-full right-0 z-30 mb-1 w-[310px] phone:w-full overflow-hidden rounded-xl border border-[var(--card-border)] bg-[var(--card)] shadow-xl">
                 <div className="agy-scroll max-h-60 overflow-y-auto">
                   {omlxModels.length === 0 && (
                     <div className="p-3 text-xs text-[var(--muted-foreground)]">
@@ -502,7 +506,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                         className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[var(--primary-foreground)]"
                         onClick={() => {
                           setMenu(null);
-                          setSettingsOpen(true);
+                          setSettingsOpen(true, 'Proveedores y Modelos');
                         }}
                       >
                         Abrir Ajustes de oMLX
@@ -517,7 +521,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
                         setModel(m.id);
                         setMenu(null);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[13px] hover:bg-[var(--muted)] ${
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[13px] phone:py-3 phone:text-[15px] hover:bg-[var(--muted)] ${
                         m.id === model ? 'text-[var(--primary)]' : ''
                       }`}
                     >
@@ -551,7 +555,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
               type="button"
               aria-label="Detener"
               onClick={() => conv && api.cancelConversation(conv.id)}
-              className="rounded-full bg-[var(--foreground)] p-2 text-[var(--background)]"
+              className="shrink-0 rounded-full bg-[var(--foreground)] p-2 phone:p-3 text-[var(--background)]"
             >
               <Square size={14} fill="currentColor" />
             </button>
@@ -561,7 +565,7 @@ export function Composer({ conv, floating }: { conv: Conversation | null; floati
               aria-label="Enviar"
               onClick={() => void send()}
               disabled={!text.trim() && attachments.length === 0}
-              className="rounded-full bg-[var(--primary)] p-2 text-[var(--primary-foreground)] disabled:opacity-40"
+              className="shrink-0 rounded-full bg-[var(--primary)] p-2 phone:p-3 text-[var(--primary-foreground)] disabled:opacity-40"
             >
               <ArrowUp size={14} />
             </button>

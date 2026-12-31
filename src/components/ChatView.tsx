@@ -26,6 +26,7 @@ import { api } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
 import { Composer } from './Composer';
 import { Markdown } from './Markdown';
+import { copyText } from '../lib/phone';
 
 function ToolRow({ tc }: { tc: ToolCallRecord }) {
   const [open, setOpen] = useState(false);
@@ -230,7 +231,7 @@ function Turn({ turn, index, convId }: { turn: ConversationTurn; index: number; 
             type="button"
             title="Bifurcar desde aquí"
             onClick={() => void forkConversation(convId, index)}
-            className="mt-1 hidden items-center gap-1 text-[11px] text-[var(--muted-foreground)] group-hover:flex"
+            className="mt-1 hidden items-center gap-1 text-[11px] text-[var(--muted-foreground)] group-hover:flex touch:flex"
           >
             <GitFork size={11} /> Fork
           </button>
@@ -340,7 +341,7 @@ function Turn({ turn, index, convId }: { turn: ConversationTurn; index: number; 
               type="button"
               title="Copiar respuesta"
               onClick={() => {
-                void navigator.clipboard.writeText(turn.content);
+                void copyText(turn.content);
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1200);
               }}
@@ -434,7 +435,7 @@ export function ChatView() {
   if (!conv) {
     return (
       <div
-        className="relative flex h-full flex-col items-center justify-center overflow-hidden px-4"
+        className="relative flex h-full flex-col items-center justify-center overflow-hidden px-4 phone:justify-[safe_center] phone:overflow-y-auto phone:px-0 phone:py-4"
         style={{ background: 'radial-gradient(ellipse 70% 45% at 50% 0%, var(--home-glow), transparent 70%)' }}
       >
         {homeWallpaper?.src && (
@@ -449,7 +450,7 @@ export function ChatView() {
             }}
           />
         )}
-        <div className="relative z-10 mb-8 text-center">
+        <div className="relative z-10 mb-8 text-center phone:mb-5 phone:px-4">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[#FFB454]/25 bg-[#1C1730] shadow-lg">
             <svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 128 128" aria-hidden="true">
               <g fill="none" stroke="#FFB454" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round">
@@ -466,7 +467,7 @@ export function ChatView() {
           {!omlxOnline && (
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => setSettingsOpen(true, 'Proveedores y Modelos')}
               className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[var(--error)]/30 bg-[var(--error)]/10 px-3.5 py-2 text-xs text-[var(--error)] hover:bg-[var(--error)]/15"
             >
               oMLX sin conectar ({omlxError || 'falta API key'}) · Haz clic para configurar ahora
