@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { parseSearchResults } from '../server/webSearch.ts';
+import { fitContext, RepeatGuard } from '../server/turnGuards.ts';
 import { inlineLocalImages } from '../server/macDocuments.ts';
 import type { Conversation, SkillDefinition, ToolCallRecord } from '../server/types.ts';
 
@@ -21,6 +22,7 @@ const mac = process.platform === 'darwin';
 const chrome = ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'].some((n) => fs.existsSync(`/Applications/${n}.app`));
 
 let proc: ChildProcess;
+let tooLong = 0;
 let headers: Record<string, string>;
 let site = '';
 const prompts: string[] = [];
@@ -29,6 +31,7 @@ const fake = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => (raw += d));
   req.on('end', () => {
+    if (req.url!.startsWith('/big')) return res.writeHead(200, { 'content-type': 'text/plain' }).end('dato '.repeat(3000));
     if (req.url === '/page') {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       res.end(
@@ -38,11 +41,23 @@ const fake = http.createServer((req, res) => {
     }
     if (req.url!.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'fake' }] }));
     if (!req.url!.endsWith('/chat/completions')) return res.writeHead(404).end();
-    const messages = JSON.parse(raw).messages as { role: string; content: unknown }[];
+    const body = JSON.parse(raw) as { messages: { role: string; content: unknown }[]; tools?: unknown[] };
+    const messages = body.messages;
+    if (raw.length > 200_000) {
+      tooLong++;
+      return res.writeHead(400).end('{"error":{"message":"Prompt is too long: 131255 tokens > 131072 maximum context length"}}');
+    }
     const last = messages.at(-1)!;
     const text = typeof last.content === 'string' ? last.content : JSON.stringify(last.content);
     let delta: Record<string, unknown> = { content: 'Listo.' };
-    if (last.role === 'user') {
+    const ask = messages.map((m) => String(m.content)).filter((c) => /^(BUCLE|LARGO)/.test(c)).at(-1);
+    if (ask) {
+      // A stubborn model: keeps calling tools for as long as it is given any.
+      const page = ask.startsWith('BUCLE') ? '/page' : `/big?n=${messages.length}`;
+      delta = body.tools?.length
+        ? { tool_calls: [{ index: 0, id: `c${messages.length}`, type: 'function', function: { name: 'web_fetch', arguments: JSON.stringify({ Url: site + page }) } }] }
+        : { content: 'Respuesta final.' };
+    } else if (last.role === 'user') {
       prompts.push(text);
       const calls = text.match(/CALLS:(.*):END/s);
       if (calls) {
@@ -314,4 +329,42 @@ test('search results keep their summary and real address', () => {
     { title: 'T uno', url: 'https://a.test/x', snippet: 'Resúmen 1' },
     { title: 'Dos', url: 'https://b.test/', snippet: '' },
   ]);
+});
+
+test('a model stuck in a loop is stopped and still answers', async () => {
+  const conv = await send({ content: 'BUCLE' });
+  const calls = toolCalls(conv);
+  assert.equal(calls.filter((c) => c.status === 'done').length, 2);
+  assert.ok(calls.length <= 6, `${calls.length} llamadas`);
+  assert.equal(conv.turns.at(-1)!.content, 'Respuesta final.');
+});
+
+test('long research fits in the model memory and always ends with an answer', async () => {
+  const conv = await send({ content: 'LARGO' });
+  assert.equal(conv.turns.at(-1)!.content, 'Respuesta final.');
+  assert.ok(toolCalls(conv).length > 70);
+  assert.ok(tooLong > 0, 'la prueba debe provocar el error de memoria');
+});
+
+test('repeating is allowed when something may have changed', () => {
+  const guard = new RepeatGuard();
+  const read = () => {
+    const refused = guard.check('read_file', { Path: 'a' });
+    if (!refused) guard.note('read_file', { Path: 'a' }, 'x');
+    return !refused;
+  };
+  assert.deepEqual([read(), read(), read()], [true, true, false]);
+  guard.note('edit_file', { Path: 'a' }, 'ok');
+  assert.ok(read());
+});
+
+test('making room never touches what the user wrote', () => {
+  const long = 'u'.repeat(30_000);
+  const messages = [
+    { role: 'user' as const, content: long },
+    ...Array.from({ length: 8 }, (_, i) => ({ role: 'tool' as const, tool_call_id: `${i}`, content: 't'.repeat(30_000) })),
+  ];
+  assert.ok(fitContext(messages, 30_000));
+  assert.equal(messages[0].content, long);
+  assert.ok(messages[1].content.length < 600);
 });

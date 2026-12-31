@@ -253,6 +253,8 @@ export interface AppSettings {
   anthropicApiKey?: string;
   geminiApiKey?: string;
   openaiApiKey?: string;
+  /** Optional Tavily key for reliable web search. */
+  searchApiKey?: string;
   openaiBaseUrl?: string;
   autoCompactThreshold?: number;
   defaultModel: string;

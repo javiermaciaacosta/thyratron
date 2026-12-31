@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   anthropicApiKey: '',
   geminiApiKey: '',
   openaiApiKey: '',
+  searchApiKey: '',
   openaiBaseUrl: 'https://api.openai.com/v1',
   autoCompactThreshold: 85_000,
   defaultModel: '',

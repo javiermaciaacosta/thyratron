@@ -20,7 +20,7 @@ import { generateWithProvider } from './imageProviders.ts';
 import { inlineLocalImages, looksBinary } from './macDocuments.ts';
 import { mcpManager } from './mcpManager.ts';
 import { readAnyFileMultimodal } from './multimodalReader.ts';
-import { streamUniversalCompletion, type OpenAIMessage, type OpenAIToolSpec } from './omlxClient.ts';
+import { detectModelProvider, streamUniversalCompletion, type OpenAIMessage, type OpenAIToolSpec } from './omlxClient.ts';
 import { buildSandboxedSpawnArgs } from './sandbox.ts';
 import { store } from './store.ts';
 import type {
@@ -40,6 +40,7 @@ import type {
 } from './types.ts';
 import { DATA_ROOT, isInside, isSensitivePath } from './paths.ts';
 import { isAutoAllowedCommand } from './permissions.ts';
+import { estimateTokens, fitContext, isContextError, RepeatGuard } from './turnGuards.ts';
 import { htmlToText, searchWeb } from './webSearch.ts';
 import { executePythonWorkflow } from './workflowRunner.ts';
 
@@ -999,6 +1000,8 @@ Nivel de razonamiento: ${conv.effort.toUpperCase()}.
 Directrices clave:
 - Usa herramientas reales (\`read_file\`, \`write_file\`, \`edit_file\`, \`find_files\`, \`search_files\`, \`list_dir\`, \`run_command\`, \`manage_task\`, \`search_web\`, \`browser_navigate\`, \`browser_snapshot\`, \`browser_click\`, \`browser_type\`, \`browser_scroll\`, \`browser_press_key\`, \`browser_eval\`, \`browser_screenshot\`, \`browser_tabs\`, \`write_artifact\`, \`create_pdf\`, \`generate_image\`, \`update_steps\`, \`update_focus\`, \`schedule\`, \`invoke_subagent\`, \`run_workflow\`, \`swarm\`) en lugar de inventar salidas.
 - Para navegar e interactuar con CUALQUIER página web (clics, formularios, búsquedas, leer contenido dinámico JS, capturas), usa \`browser_navigate\` y luego \`browser_click\`/\`browser_type\` con los refs \`[e1]\`, \`[e2]\`... que devuelve el snapshot.
+- No repitas una búsqueda o página que ya has consultado. Si tras unos pocos intentos no encuentras algo, responde con lo que sabes y di claramente qué no has podido confirmar.
+- Una pregunta general no necesita explorar el workspace.
 - Para tareas con 3 o más pasos, usa \`update_steps\` y \`update_focus\` para mantener informado al usuario en vivo.
 - Para informes extensos, planes de implementación o widgets interactivos HTML (Generative UI con Tailwind), usa \`write_artifact\`. Cuando crees un widget HTML inline compacto, pon \`InlineEmbed: true\`.
 - Entrega los documentos (PDF, Word, Excel, PowerPoint) como archivos reales en el workspace, y comprueba que existen antes de darlos por hechos.
@@ -1426,7 +1429,7 @@ Directrices clave:
         if (!query) throw new Error('Consulta de búsqueda vacía.');
         const settings = store.getSettings();
         if (settings.internetAccess === 'deny') throw new Error('Acceso a Internet deshabilitado por política.');
-        const { hits, note } = await searchWeb(query, signal);
+        const { hits, note } = await searchWeb(query, signal, settings.searchApiKey);
         const lines = hits.map((hit, i) => `${i + 1}. **${hit.title}**\n   URL: ${hit.url}${hit.snippet ? `\n   ${hit.snippet}` : ''}`);
         return `${lines.join('\n\n') || `Sin resultados web para "${query}".`}${note ? `\n\n${note}` : ''}`;
       }
@@ -2547,16 +2550,14 @@ Directrices clave:
 
     const tools = this.getToolSpecs(opts.isSubagent);
     const maxRounds = opts.isSubagent ? 30 : 80;
-    let reachedLimit = true;
+    const guard = new RepeatGuard();
+    let answerNow = false;
     let finalAssistantText = '';
     let stopContinuations = 0;
 
     try {
       for (let round = 0; round < maxRounds; round++) {
-        if (ctrl.signal.aborted) {
-          reachedLimit = false;
-          break;
-        }
+        if (ctrl.signal.aborted) break;
 
         // PreInvocation hooks
         const preHook = await runLifecycleEventHooks({
@@ -2568,10 +2569,18 @@ Directrices clave:
         for (const msg of preHook.injectedMessages) {
           messages.push({ role: 'system', content: msg });
         }
-        if (preHook.terminationBehavior === 'terminate') {
-          reachedLimit = false;
-          break;
+        if (preHook.terminationBehavior === 'terminate') break;
+
+        // Out of steps or stuck in a loop: one last call without tools, so the user always gets an answer.
+        if (guard.refusals >= 3 || round === maxRounds - 1) {
+          answerNow = true;
+          messages.push({
+            role: 'user',
+            content:
+              '[AVISO DE LA APP, no es del usuario] Ya no puedes usar más herramientas en este turno. Responde ahora a la petición del usuario con lo que has encontrado y lo que sabes. Distingue lo confirmado de lo que no has podido comprobar, y di qué falta por hacer si queda algo.',
+          });
         }
+        fitContext(messages, threshold);
 
         const roundModel =
           conv.mode === 'orchestrator' && !opts.isSubagent
@@ -2593,11 +2602,12 @@ Directrices clave:
         store.saveConversation(conv);
         this.emit({ type: 'conversation:updated', conversationId: conv.id, payload: conv });
 
-        const completion = await streamUniversalCompletion({
+        const request = () => streamUniversalCompletion({
           settings,
           model: roundModel,
           messages,
-          tools,
+          // Anthropic needs the definitions whenever the conversation contains tool calls.
+          tools: answerNow && detectModelProvider(roundModel).provider !== 'anthropic' ? [] : tools,
           effort: conv.effort,
           temperature: conv.effort === 'low' ? 0.2 : 0.35,
           signal: ctrl.signal,
@@ -2618,6 +2628,20 @@ Directrices clave:
             });
           },
         });
+        let completion: Awaited<ReturnType<typeof request>>;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            completion = await request();
+            break;
+          } catch (err) {
+            // The model's limit is smaller than expected: shorten old results and try again.
+            if (attempt >= 3 || !isContextError(err) || !fitContext(messages, estimateTokens(messages) * 0.6)) throw err;
+          }
+        }
+        if (answerNow) {
+          completion.toolCalls = [];
+          completion.content ||= 'No he conseguido terminar esta tarea. Prueba a pedírmela en partes más pequeñas o con otro modelo.';
+        }
 
         assistantTurn.content = completion.content;
         assistantTurn.thinking = completion.thinking;
@@ -2636,7 +2660,7 @@ Directrices clave:
             conversationId: conv.id,
             extra: { terminationReason: 'NO_TOOL_CALL', continuationActive: stopContinuations > 0 },
           });
-          if (stopHook.stopDecision === 'continue' && stopContinuations < 3) {
+          if (stopHook.stopDecision === 'continue' && stopContinuations < 3 && !answerNow) {
             stopContinuations++;
             messages.push({ role: 'assistant', content: completion.content });
             messages.push({
@@ -2645,7 +2669,6 @@ Directrices clave:
             });
             continue;
           }
-          reachedLimit = false;
           break;
         }
 
@@ -2678,6 +2701,19 @@ Directrices clave:
           assistantTurn.toolCalls!.push(record);
           store.saveConversation(conv);
           this.emit({ type: 'tool:start', conversationId: conv.id, payload: { turnId: assistantTurn.id, toolCall: record } });
+
+          const repeated = guard.check(record.name, parsedArgs);
+          if (repeated) {
+            record.status = 'error';
+            record.error = repeated;
+            record.endedAt = new Date().toISOString();
+            store.saveConversation(conv);
+            this.emit({ type: 'tool:end', conversationId: conv.id, payload: { turnId: assistantTurn.id, toolCall: record } });
+            return {
+              toolMessage: { role: 'tool' as const, tool_call_id: tc.id, name: record.name, content: `ERROR: ${repeated}` },
+              visionImages: [] as string[],
+            };
+          }
 
           const approval = await this.requestApprovalIfNeeded(conv, record, workspacePath);
           if (approval === 'deny') {
@@ -2713,6 +2749,7 @@ Directrices clave:
             if (typeof postTool.overwriteResult === 'string') {
               output = postTool.overwriteResult;
             }
+            output += guard.note(record.name, parsedArgs, output);
             record.status = 'done';
             record.output = output;
             record.endedAt = new Date().toISOString();
@@ -2736,6 +2773,7 @@ Directrices clave:
               args: record.args,
               error: msg,
             });
+            guard.note(record.name, parsedArgs, msg);
             record.status = 'error';
             record.error = msg;
             record.endedAt = new Date().toISOString();
@@ -2797,19 +2835,7 @@ Directrices clave:
         for (const msg of postHook.injectedMessages) {
           messages.push({ role: 'system', content: msg });
         }
-        if (postHook.terminationBehavior === 'terminate') {
-          reachedLimit = false;
-          break;
-        }
-      }
-      if (reachedLimit) {
-        finalAssistantText = `He parado tras ${maxRounds} pasos seguidos sin terminar. Escribe «continúa» para seguir.`;
-        conv.turns.push({
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          content: finalAssistantText,
-          createdAt: new Date().toISOString(),
-        });
+        if (postHook.terminationBehavior === 'terminate') break;
       }
     } catch (err) {
       if (!ctrl.signal.aborted) {

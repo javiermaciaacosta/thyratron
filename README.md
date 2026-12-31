@@ -31,6 +31,8 @@ Abre **Ajustes → Proveedores y Modelos**, rellena lo que uses y pulsa **Guarda
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Ollama | `http://127.0.0.1:11434/v1` |
 
+**Búsqueda web.** Funciona sin configurar nada con DuckDuckGo, que a veces bloquea las búsquedas automáticas. Para que sea fiable, añade una clave de [Tavily](https://tavily.com) en Ajustes.
+
 El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 
 **APIs en la nube (opcional).** Anthropic, Google Gemini, OpenAI, OpenRouter u otra API compatible con OpenAI. La app carga la lista de modelos disponible en tu cuenta. El uso lo factura cada proveedor.

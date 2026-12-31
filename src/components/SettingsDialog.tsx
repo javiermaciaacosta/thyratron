@@ -93,6 +93,7 @@ export function SettingsDialog() {
   const [anthropicKey, setAnthropicKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
   const [openaiKey, setOpenaiKey] = useState('');
+  const [searchKey, setSearchKey] = useState('');
   const [openaiUrl, setOpenaiUrl] = useState('https://api.openai.com/v1');
   const [testing, setTesting] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -118,6 +119,7 @@ export function SettingsDialog() {
       setAnthropicKey('');
       setGeminiKey('');
       setOpenaiKey('');
+      setSearchKey('');
       setOpenaiUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
       setSavedNotice(false);
     }
@@ -128,6 +130,7 @@ export function SettingsDialog() {
     settings?.anthropicApiKey,
     settings?.geminiApiKey,
     settings?.openaiApiKey,
+    settings?.searchApiKey,
     settings?.openaiBaseUrl,
   ]);
 
@@ -175,6 +178,7 @@ export function SettingsDialog() {
         ...(anthropicKey.trim() ? { anthropicApiKey: anthropicKey.trim() } : {}),
         ...(geminiKey.trim() ? { geminiApiKey: geminiKey.trim() } : {}),
         ...(openaiKey.trim() ? { openaiApiKey: openaiKey.trim() } : {}),
+        ...(searchKey.trim() ? { searchApiKey: searchKey.trim() } : {}),
         openaiBaseUrl: openaiUrl.trim() || 'https://api.openai.com/v1',
       });
       await refreshOmlx();
@@ -262,7 +266,7 @@ export function SettingsDialog() {
               </div>
 
               <div className="rounded-xl border border-[var(--border)] p-3">
-                <div className="mb-1 text-[13px] font-semibold">APIs Frontier oficiales (Opcional · alterna por chat)</div>
+                <div className="mb-1 text-[13px] font-semibold">APIs en la nube y búsqueda (opcional)</div>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Anthropic API Key" hint="Carga los modelos Claude de tu cuenta">
                     <SecretInput
@@ -300,6 +304,15 @@ export function SettingsDialog() {
                       value={openaiUrl}
                       onChange={(e) => setOpenaiUrl(e.target.value)}
                       placeholder="https://api.openai.com/v1"
+                    />
+                  </Field>
+                  <Field label="Búsqueda web: Tavily API Key" hint="Opcional, de tavily.com. Sin ella se usa DuckDuckGo, que a veces bloquea las búsquedas">
+                    <SecretInput
+                      value={searchKey}
+                      saved={settings.searchApiKey}
+                      onChange={setSearchKey}
+                      onRemove={() => set({ searchApiKey: '' })}
+                      placeholder="tvly-..."
                     />
                   </Field>
                 </div>

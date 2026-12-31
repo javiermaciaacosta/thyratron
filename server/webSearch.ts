@@ -53,9 +53,35 @@ async function searchWikipedia(query: string, signal: AbortSignal): Promise<Sear
   }));
 }
 
-/** DuckDuckGo first; it sometimes limits automated queries, so there are two fallbacks. */
-export async function searchWeb(query: string, parent: AbortSignal): Promise<{ hits: SearchHit[]; note?: string }> {
+async function searchTavily(query: string, apiKey: string, signal: AbortSignal): Promise<SearchHit[]> {
+  const res = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ query, max_results: 8 }),
+    signal,
+  });
+  if (!res.ok) throw new Error(`Tavily: HTTP ${res.status}`);
+  const json = (await res.json()) as { results?: { title: string; url: string; content: string }[] };
+  return (json.results || []).map((r) => ({ title: r.title, url: r.url, snippet: (r.content || '').slice(0, 500) }));
+}
+
+/** Uses the person's own search key when there is one. Otherwise DuckDuckGo, which often limits automated queries. */
+export async function searchWeb(
+  query: string,
+  parent: AbortSignal,
+  apiKey?: string,
+): Promise<{ hits: SearchHit[]; note?: string }> {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(45_000)]);
+  let keyError = '';
+  if (apiKey?.trim()) {
+    try {
+      return { hits: await searchTavily(query, apiKey.trim(), signal) };
+    } catch (err) {
+      if (parent.aborted) throw err;
+      keyError = ` La clave de búsqueda ha fallado (${err instanceof Error ? err.message : String(err)}).`;
+    }
+  }
+
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
     headers: {
@@ -71,8 +97,9 @@ export async function searchWeb(query: string, parent: AbortSignal): Promise<{ h
   const viaBrowser = parseSearchResults(await browserManager.fetchHtml(url).catch(() => ''));
   if (viaBrowser.length > 0) return { hits: viaBrowser };
 
-  return {
-    hits: await searchWikipedia(query, signal).catch(() => []),
-    note: 'AVISO: el buscador general está limitando las consultas y esto es solo Wikipedia. Para otra información, abre directamente webs conocidas del tema con web_fetch o browser_navigate, y dilo en tu respuesta.',
-  };
+  const hits = await searchWikipedia(query, signal).catch(() => []);
+  const advice =
+    'No pruebes otros buscadores ni repitas la búsqueda. Abre webs concretas que conozcas (fabricante, organismo oficial, documentación), o responde con lo que sabes indicando que no está verificado. Di al usuario que puede añadir una clave de búsqueda en Ajustes → Proveedores y Modelos.';
+  if (hits.length === 0) throw new Error(`La búsqueda web no está disponible ahora mismo.${keyError} ${advice}`);
+  return { hits, note: `AVISO: el buscador general no está disponible y esto es solo Wikipedia.${keyError} ${advice}` };
 }

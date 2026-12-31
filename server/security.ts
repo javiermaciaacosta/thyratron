@@ -135,7 +135,7 @@ export class ServerSecurity {
 }
 
 // ================= API keys never leave the server in full =================
-export const SECRET_KEYS = ['omlxApiKey', 'anthropicApiKey', 'geminiApiKey', 'openaiApiKey'] as const;
+export const SECRET_KEYS = ['omlxApiKey', 'anthropicApiKey', 'geminiApiKey', 'openaiApiKey', 'searchApiKey'] as const;
 const MASK = '••••';
 
 export function redactSettings(settings: AppSettings): AppSettings {
