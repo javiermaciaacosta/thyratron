@@ -250,6 +250,7 @@ export function applyThemeToDocument(
     : active.seeds;
 
   root.style.setProperty('--background', seeds.background);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', seeds.background);
   root.style.setProperty('--sidebar', seeds.sidebar);
   root.style.setProperty('--card', seeds.card);
   root.style.setProperty('--card-hover', seeds.cardHover);

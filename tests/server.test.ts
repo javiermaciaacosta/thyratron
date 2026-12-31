@@ -70,6 +70,15 @@ test('other origins and hosts are refused even with a valid session', async () =
   assert.equal(rebound, 403);
 });
 
+test('phones can fetch the home screen logo and name without the session', async () => {
+  for (const url of ['/manifest.webmanifest', '/apple-touch-icon.png', '/icon-512.png']) {
+    const res = await get(url);
+    assert.notEqual(res.status, 401, url);
+  }
+  assert.equal((await get('/apple-touch-icon.png/../api/settings')).status, 401);
+  assert.match(await (await get('/')).text(), /apple-touch-icon/);
+});
+
 test('the access link sets a protected cookie', async () => {
   const res = await get(`/auth?token=${token}`);
   assert.equal(res.status, 303);

@@ -16,9 +16,12 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+/** Logo and name for the home screen: phones ask for them without the session cookie. */
+const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/favicon.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
+
 const PAGE_STYLE = 'font-family:system-ui;max-width:32rem;margin:15vh auto;padding:0 1.25rem;line-height:1.5';
 function page(title: string, body: string): string {
-  return `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title}</title><body style="${PAGE_STYLE}"><h1>${title}</h1>${body}</body></html>`;
+  return `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${title}</title><link rel="icon" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-title" content="Thyratron"><body style="${PAGE_STYLE}"><h1>${title}</h1>${body}</body></html>`;
 }
 
 function readCookie(req: IncomingMessage, name: string): string {
@@ -126,6 +129,7 @@ export class ServerSecurity {
       return;
     }
     if (req.path === '/healthz') return next();
+    if (req.method === 'GET' && PUBLIC_FILES.has(req.path)) return next();
 
     if (req.path === '/auth' && req.method === 'GET') {
       const token = typeof req.query.token === 'string' ? req.query.token : '';
