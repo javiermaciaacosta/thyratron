@@ -306,7 +306,7 @@ export function SettingsDialog() {
                       placeholder="https://api.openai.com/v1"
                     />
                   </Field>
-                  <Field label="Búsqueda web: Tavily API Key" hint="Opcional, de tavily.com. Sin ella se usa DuckDuckGo, que a veces bloquea las búsquedas">
+                  <Field label="Búsqueda web: Tavily API Key" hint="Opcional, de tavily.com. Sin ella se usan buscadores gratuitos (Exa, Parallel o DuckDuckGo), con un límite de uso">
                     <SecretInput
                       value={searchKey}
                       saved={settings.searchApiKey}

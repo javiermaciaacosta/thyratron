@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { parseSearchResults } from '../server/webSearch.ts';
+import { parseExa, parseParallel, parseSearchResults, searchWeb } from '../server/webSearch.ts';
 import { fitContext, RepeatGuard } from '../server/turnGuards.ts';
 import { inlineLocalImages } from '../server/macDocuments.ts';
 import type { Conversation, SkillDefinition, ToolCallRecord } from '../server/types.ts';
@@ -329,6 +329,33 @@ test('search results keep their summary and real address', () => {
     { title: 'T uno', url: 'https://a.test/x', snippet: 'Resúmen 1' },
     { title: 'Dos', url: 'https://b.test/', snippet: '' },
   ]);
+});
+
+test('search works without a key and moves on when a service fails', async () => {
+  const real = globalThis.fetch;
+  const used: string[] = [];
+  const reply = (text: string) => new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text }] } }).replace('"jsonrpc":"2.0",', '')}\n\n`);
+  const run = (routes: Record<string, () => Response>) => {
+    used.length = 0;
+    globalThis.fetch = (async (url: string) => {
+      const host = new URL(url).hostname;
+      used.push(host);
+      return routes[host]?.() ?? new Response('captcha', { status: 202 });
+    }) as typeof fetch;
+    return searchWeb('x', new AbortController().signal);
+  };
+  try {
+    const exa = 'Title: Manual\nURL: https://a.test/m.pdf\nPublished: N/A\nHighlights:\nUno\n\n...\n\n<1,84 kg dos\n\nTitle: Otro\nURL: https://b.test/\nHighlights:\ntres';
+    assert.equal(parseExa(exa).length, 2);
+    assert.equal((await run({ 'mcp.exa.ai': () => reply(exa) })).hits[0].url, 'https://a.test/m.pdf');
+    assert.deepEqual(used, ['mcp.exa.ai']);
+    const parallel = JSON.stringify({ results: [{ title: 'P', url: 'https://p.test/', excerpts: ['a', 'b'] }, { url: 'javascript:x' }] });
+    assert.deepEqual(parseParallel(parallel), [{ title: 'P', url: 'https://p.test/', snippet: 'a … b' }]);
+    assert.equal((await run({ 'mcp.exa.ai': () => new Response('', { status: 429 }), 'mcp.parallel.ai': () => reply(parallel) })).hits[0].title, 'P');
+    await assert.rejects(run({}), /no está disponible/);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test('a model stuck in a loop is stopped and still answers', async () => {

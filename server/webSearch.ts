@@ -1,5 +1,3 @@
-import { browserManager } from './browserManager.ts';
-
 export interface SearchHit {
   title: string;
   url: string;
@@ -65,37 +63,90 @@ async function searchTavily(query: string, apiKey: string, signal: AbortSignal):
   return (json.results || []).map((r) => ({ title: r.title, url: r.url, snippet: (r.content || '').slice(0, 500) }));
 }
 
-/** Uses the person's own search key when there is one. Otherwise DuckDuckGo, which often limits automated queries. */
-export async function searchWeb(
-  query: string,
-  parent: AbortSignal,
-  apiKey?: string,
-): Promise<{ hits: SearchHit[]; note?: string }> {
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(45_000)]);
-  let keyError = '';
-  if (apiKey?.trim()) {
-    try {
-      return { hits: await searchTavily(query, apiKey.trim(), signal) };
-    } catch (err) {
-      if (parent.aborted) throw err;
-      keyError = ` La clave de búsqueda ha fallado (${err instanceof Error ? err.message : String(err)}).`;
-    }
-  }
-
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+/** Calls a tool of a public MCP search service. Both services used here offer keyless access for agents. */
+async function callSearchTool(url: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
   const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const raw = await res.text();
+  const event = raw.split('\n').find((l) => l.startsWith('data:') && l.includes('"id":1'));
+  const reply = JSON.parse(event ? event.slice(5) : raw) as {
+    result?: { isError?: boolean; content?: { type: string; text?: string }[] };
+  };
+  const text = (reply.result?.content || []).map((c) => c.text || '').join('\n');
+  if (!reply.result || reply.result.isError) throw new Error(text.slice(0, 200) || 'sin respuesta');
+  return text;
+}
+
+const excerpt = (s: string) => s.replace(/<\/?[a-z][^>]{0,200}>/gi, ' ').replace(/\s*\.\.\.\s*/g, ' … ').replace(/\s+/g, ' ').trim().slice(0, 1200);
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
+
+export function parseExa(text: string): SearchHit[] {
+  return text
+    .split(/(?=^Title: )/m)
+    .map((block) => ({
+      title: block.match(/^Title: (.*)$/m)?.[1].trim() || '',
+      url: block.match(/^URL: (\S+)$/m)?.[1] || '',
+      snippet: excerpt(block.split(/^(?:Highlights|Text|Summary):/m).slice(1).join(' ')),
+    }))
+    .filter((h) => isWeb(h.url));
+}
+
+export function parseParallel(text: string): SearchHit[] {
+  const json = JSON.parse(text) as { results?: { title?: string; url: string; excerpts?: string[] }[] };
+  return (json.results || [])
+    .map((r) => ({ title: r.title || r.url, url: r.url, snippet: excerpt((r.excerpts || []).join(' … ')) }))
+    .filter((h) => isWeb(h.url));
+}
+
+async function searchDuckDuckGo(query: string, signal: AbortSignal): Promise<SearchHit[]> {
+  const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
       Accept: 'text/html',
       'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
     },
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
-  const direct = parseSearchResults(await res.text());
-  if (direct.length > 0 || res.status === 200) return { hits: direct };
+  return parseSearchResults(await res.text());
+}
 
-  const viaBrowser = parseSearchResults(await browserManager.fetchHtml(url).catch(() => ''));
-  if (viaBrowser.length > 0) return { hits: viaBrowser };
+/** The person's own Tavily key when there is one; otherwise free services, one after another until one answers. */
+export async function searchWeb(
+  query: string,
+  parent: AbortSignal,
+  apiKey?: string,
+): Promise<{ hits: SearchHit[]; note?: string }> {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(60_000)]);
+  const engines: [string, () => Promise<SearchHit[]>][] = [
+    ['Exa', async () => parseExa(await callSearchTool('https://mcp.exa.ai/mcp', 'web_search_exa', { query, numResults: 6 }, signal))],
+    [
+      'Parallel',
+      async () =>
+        parseParallel(
+          await callSearchTool('https://mcp.parallel.ai/mcp', 'web_search', { objective: query, search_queries: [query.slice(0, 200)] }, signal),
+        ),
+    ],
+    ['DuckDuckGo', () => searchDuckDuckGo(query, signal)],
+  ];
+  if (apiKey?.trim()) engines.unshift(['Tavily', () => searchTavily(query, apiKey.trim(), signal)]);
+
+  let keyError = '';
+  for (const [name, search] of engines) {
+    try {
+      const hits = (await search()).slice(0, 8);
+      if (hits.length > 0) return { hits };
+    } catch (err) {
+      if (parent.aborted) throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn(`[search] ${name}: ${reason}`);
+      if (name === 'Tavily') keyError = ` La clave de búsqueda ha fallado (${reason}).`;
+    }
+  }
 
   const hits = await searchWikipedia(query, signal).catch(() => []);
   const advice =

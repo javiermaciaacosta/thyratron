@@ -388,18 +388,6 @@ export class BrowserManager {
     }
   }
 
-  /** Loads a page in a background tab, without touching the one the agent is using. */
-  public async fetchHtml(url: string): Promise<string> {
-    await this.ensurePage();
-    const page = await this.context!.newPage();
-    try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-      return await page.content();
-    } finally {
-      await page.close().catch(() => {});
-    }
-  }
-
   /** Scripts are off: the document may contain text copied from anywhere. */
   public async renderHtmlToPdf(html: string, outPath: string, landscape = false): Promise<void> {
     const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });

@@ -734,11 +734,12 @@ export class AgentHarness {
         type: 'function',
         function: {
           name: 'web_fetch',
-          description: 'Obtiene el contenido textual rápido de una URL pública (documentación, APIs, páginas web).',
+          description: 'Lee el texto de una URL pública: páginas web, documentación, APIs y PDF.',
           parameters: {
             type: 'object',
             properties: {
               Url: { type: 'string', description: 'URL http/https a consultar.' },
+              StartPage: { type: 'integer', description: 'Página inicial, si es un PDF.' },
             },
             required: ['Url'],
           },
@@ -1747,7 +1748,18 @@ Herramientas y formato:
           signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
         });
         const type = resp.headers.get('content-type') || '';
-        if (/^(image|audio|video|font)\/|pdf|zip|octet-stream|officedocument/i.test(type)) {
+        if (resp.ok && (/pdf/i.test(type) || /\.pdf$/i.test(new URL(resp.url || url).pathname)) && !/html/i.test(type)) {
+          if (Number(resp.headers.get('content-length')) > 60_000_000) throw new Error('El PDF es demasiado grande para abrirlo desde aquí.');
+          const dir = path.join(store.getArtifactDir(conv.id), 'descargas');
+          fs.mkdirSync(dir, { recursive: true });
+          const file = path.join(dir, `${crypto.createHash('sha256').update(url).digest('hex').slice(0, 12)}.pdf`);
+          fs.writeFileSync(file, Buffer.from(await resp.arrayBuffer()));
+          const pdf = await readAnyFileMultimodal(file, {
+            startPage: args.StartPage ? Number(args.StartPage) : undefined,
+          });
+          return `PDF descargado en ${file} (para otras páginas usa read_file con StartPage):\n${pdf.text}`;
+        }
+        if (/^(image|audio|video|font)\/|zip|octet-stream|officedocument/i.test(type)) {
           throw new Error(`La URL es un archivo (${type}). Descárgalo con run_command (curl -L -o) y ábrelo con read_file.`);
         }
         const raw = await resp.text();

@@ -31,7 +31,7 @@ Abre **Ajustes → Proveedores y Modelos**, rellena lo que uses y pulsa **Guarda
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Ollama | `http://127.0.0.1:11434/v1` |
 
-**Búsqueda web.** Funciona sin configurar nada con DuckDuckGo, que a veces bloquea las búsquedas automáticas. Para que sea fiable, añade una clave de [Tavily](https://tavily.com) en Ajustes.
+**Búsqueda web.** Funciona sin configurar nada: usa el acceso gratuito de [Exa](https://exa.ai/docs/get-started/exa-mcp) y, si falla, [Parallel](https://docs.parallel.ai/integrations/mcp/search-mcp) o DuckDuckGo. Tienen un límite de uso; si buscas mucho, añade una clave de [Tavily](https://tavily.com) en Ajustes.
 
 El agente necesita un modelo que sepa usar herramientas (*tool calling*).
 
@@ -61,6 +61,7 @@ Puedes crear las tuyas en **Plugins y personalización** o pidiéndoselo al agen
 
 - **Tus claves** se guardan en `~/.thyratron/settings.json`, en texto plano y con permisos solo para tu usuario. La interfaz solo muestra los últimos caracteres.
 - **Tus datos** (chats, ajustes y perfil del navegador del agente) se quedan en `~/.thyratron`. Si usas un modelo en la nube, la conversación y los archivos que lea el agente se envían a ese proveedor.
+- **Búsquedas.** Lo que el agente busca en internet se envía al buscador que responda. Parallel puede usar las consultas para mejorar sus modelos. Si no quieres que salga nada, bloquea el acceso a internet en Ajustes.
 - **Permisos.** Por defecto, el agente pide aprobación para los comandos que no están en la lista blanca, para salir de la carpeta del proyecto, para usar herramientas MCP y para ejecutar workflows. Los comandos se ejecutan en el sandbox de macOS. Puede editar archivos del proyecto sin preguntar; elige **Estricto** si también quieres aprobar eso.
 - **Full Access** quita el sandbox y las aprobaciones. Úsalo solo si confías en la tarea.
 - **Proyectos ajenos.** Un proyecto puede incluir `.agents/hooks.json`, con comandos que se ejecutan al usar el agente. Revísalo antes de abrir código que no conozcas.
